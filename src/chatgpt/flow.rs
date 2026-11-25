@@ -5,6 +5,7 @@
 use super::{
     compose::Typed,
     download::SavedImage,
+    options::{self, ImageOptions},
     selectors::{self, Element, Strategy},
     Generated, LOGIN_REQUIRED,
 };
@@ -35,6 +36,16 @@ const STABLE_POLLS: u32 = 2;
 const MAX_POLL_ERRORS: u32 = 5;
 const REFUSAL_MAX_CHARS: usize = 500;
 const CREATE_IMAGE_ATTEMPTS: u32 = 2;
+/// An existing conversation counts as hydrated after two equal readings this far apart.
+const CONVERSATION_GAP: Duration = Duration::from_millis(500);
+const CONVERSATION_SETTLE_MAX: Duration = Duration::from_secs(15);
+
+/// What an existing conversation shows (turns and gallery images); see `conversation_signature_script`.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct Signature {
+    turns: u64,
+    images: u64,
+}
 
 #[derive(Debug, Deserialize)]
 pub(super) struct PollState {
@@ -112,15 +123,17 @@ impl BrowserSession {
     pub async fn generate(
         &mut self,
         prompt: &str,
+        options: &ImageOptions,
         deadline: Instant,
         timeout: Duration,
         progress: impl Fn(&str),
         artifacts: Option<(&str, &Path)>,
     ) -> Result<Generated, FlowError> {
-        let mut result = match timeout_at(deadline, self.generate_inner(prompt, &progress)).await {
-            Ok(result) => result,
-            Err(_) => Err(FlowError::new(ErrorKind::Timeout, timeout_message(timeout))),
-        };
+        let mut result =
+            match timeout_at(deadline, self.generate_inner(prompt, options, &progress)).await {
+                Ok(result) => result,
+                Err(_) => Err(FlowError::new(ErrorKind::Timeout, timeout_message(timeout))),
+            };
         if let (Err(error), Some((call_id, state_dir))) = (&mut result, artifacts) {
             if error.kind.has_page() {
                 error.artifact = artifacts::capture(self, call_id, state_dir).await;
@@ -134,6 +147,7 @@ impl BrowserSession {
     async fn generate_inner(
         &mut self,
         prompt: &str,
+        options: &ImageOptions,
         progress: &impl Fn(&str),
     ) -> Result<Generated, FlowError> {
         let steps = self.steps.clone();
@@ -141,21 +155,49 @@ impl BrowserSession {
         self.start().await?;
         progress("abrindo o ChatGPT…");
         steps.run("login_check", self.require_login()).await?;
-        steps.run("new_chat", self.fresh_chat()).await?;
+        // Sent text = the user's prompt + the English suffix of the options (not counted
+        // toward the 4000 chars).
+        let text = format!("{prompt}{}", options::prompt_suffix(options));
+        let baseline = match &options.conversation_path {
+            Some(path) => {
+                progress("abrindo a conversa…");
+                steps.run("new_chat", self.open_conversation(path)).await?
+            }
+            None => {
+                steps.run("new_chat", self.fresh_chat()).await?;
+                Vec::new()
+            }
+        };
         steps.run("chat_mode", self.ensure_chat_mode()).await?;
         progress("escolhendo Create image…");
         steps
             .run("create_image", self.choose_create_image())
             .await?;
+        progress("ajustando o esforço de raciocínio…");
+        let effort = steps.run("reasoning", self.ensure_reasoning()).await?;
+        steps.set_reasoning(effort.as_str());
+        if !options.references.is_empty() {
+            progress("anexando as imagens de referência…");
+            let pill = self.composer_state().await?.pill;
+            steps
+                .run("attach", self.attach_references(&options.references))
+                .await?;
+            if pill && !self.composer_state().await?.pill {
+                warn!("the attachment removed the Create image pill; choosing it again");
+                steps
+                    .run("create_image", self.choose_create_image())
+                    .await?;
+            }
+        }
         progress("enviando o prompt…");
-        if steps.run("type", self.type_prompt(prompt)).await? == Typed::Dirty {
+        if steps.run("type", self.type_prompt(&text)).await? == Typed::Dirty {
             // Clearing text with the pill in place is impossible (Ctrl+A takes the pill):
             // clear, choose Create image again and type once more.
             steps.run("new_chat", self.clear_draft()).await?;
             steps
                 .run("create_image", self.choose_create_image())
                 .await?;
-            if steps.run("type", self.type_prompt(prompt)).await? == Typed::Dirty {
+            if steps.run("type", self.type_prompt(&text)).await? == Typed::Dirty {
                 return Err(FlowError::new(
                     ErrorKind::Internal,
                     "o texto no composer do ChatGPT não confere com o prompt digitado",
@@ -163,11 +205,18 @@ impl BrowserSession {
             }
         }
         self.send_prompt().await?;
-        let chat_url = steps.run("wait", self.wait_generation(progress)).await?;
+        let chat_url = steps
+            .run("wait", self.wait_generation(progress, &baseline))
+            .await?;
         progress("baixando as imagens…");
-        let images: Vec<SavedImage> = self.download_images().await?;
+        let output = (options.output_dir.as_deref(), options.filename.as_deref());
+        let images: Vec<SavedImage> = self.download_images(&baseline, output).await?;
         info!(count = images.len(), "images saved");
-        Ok(Generated { chat_url, images })
+        Ok(Generated {
+            chat_url,
+            images,
+            reasoning_effort: effort.as_str(),
+        })
     }
 
     /// Not logged in (or a challenge page) → `LOGIN_REQUIRED`, before typing anything.
@@ -191,6 +240,52 @@ impl BrowserSession {
     async fn fresh_chat(&mut self) -> Result<(), FlowError> {
         self.ensure_new_chat().await?;
         Ok(self.clear_draft().await?)
+    }
+
+    /// Continues an existing conversation (SOTA-AC12): navigates to it, waits until it is
+    /// hydrated (turns and images equal in two readings 500 ms apart), clears the composer
+    /// draft like `new_chat` does and returns every image `src` already in it; only images
+    /// outside that set are downloaded.
+    async fn open_conversation(&mut self, path: &str) -> Result<Vec<String>, FlowError> {
+        let target = options::conversation_target(&self.url, path);
+        self.navigate(&target).await?;
+        let landed = self.evaluate("location.pathname").await?;
+        if landed.as_str() != Some(path) {
+            return Err(FlowError::new(
+                ErrorKind::Internal,
+                format!("a conversa {path} não abriu (a página foi para {landed})"),
+            ));
+        }
+        self.wait_for_composer(Instant::now() + COMPOSER_WAIT)
+            .await?;
+        let end = Instant::now() + CONVERSATION_SETTLE_MAX;
+        let mut previous = self.conversation_signature().await?;
+        loop {
+            sleep(CONVERSATION_GAP).await;
+            let current = self.conversation_signature().await?;
+            if current == previous {
+                break;
+            }
+            if Instant::now() >= end {
+                return Err(FlowError::new(
+                    ErrorKind::Internal,
+                    "a conversa não estabilizou em 15 s",
+                ));
+            }
+            previous = current;
+        }
+        self.clear_draft().await?;
+        let sources = self.evaluate(selectors::GALLERY_SOURCES_SCRIPT).await?;
+        Ok(serde_json::from_value(sources)
+            .map_err(|error| format!("Could not read the existing images: {error}"))?)
+    }
+
+    async fn conversation_signature(&self) -> Result<Signature, String> {
+        let value = self
+            .evaluate(&selectors::conversation_signature_script())
+            .await?;
+        serde_json::from_value(value)
+            .map_err(|error| format!("Could not read the conversation: {error}"))
     }
 
     /// `start` already opened the home URL; reload it only if the page landed on an old chat.
@@ -253,7 +348,11 @@ impl BrowserSession {
 
     /// Polls once per second until the generation ends; returns the chat URL. The overall
     /// deadline is enforced by the caller (`generate`).
-    async fn wait_generation(&self, progress: &impl Fn(&str)) -> Result<String, FlowError> {
+    async fn wait_generation(
+        &self,
+        progress: &impl Fn(&str),
+        baseline: &[String],
+    ) -> Result<String, FlowError> {
         let cdp = self.cdp()?;
         let sent = Instant::now();
         let mut tracker = EndTracker::default();
@@ -261,7 +360,7 @@ impl BrowserSession {
         loop {
             sleep(POLL_INTERVAL).await;
             progress(&format!("gerando… {}s", sent.elapsed().as_secs()));
-            let value = match cdp.evaluate(&selectors::poll_script()).await {
+            let value = match cdp.evaluate(&selectors::poll_script(baseline)).await {
                 Ok(value) => value,
                 Err(error) => {
                     errors += 1;
