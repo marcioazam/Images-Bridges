@@ -155,3 +155,65 @@ fn an_async_step_is_one_json_log_line_with_call_id_and_duration() {
     );
     assert_eq!(call_id.as_bytes()[14], b'7', "UUIDv7");
 }
+
+fn hex32_nonzero(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) && id.bytes().any(|b| b != b'0')
+}
+
+/// Synchronous steps log too (AC5): `validate` is exactly one line with the call fields.
+#[test]
+#[serial]
+fn a_sync_step_is_one_json_log_line_with_call_id_duration_and_trace_id() {
+    let home = tempfile::tempdir().unwrap();
+    let (mut client, _) = McpClient::start_with(
+        Some(home.path()),
+        Some("http://127.0.0.1:9/"),
+        &[
+            ("AZAM_IMAGES_DISPLAY", DEAD_DISPLAY),
+            ("AZAM_IMAGES_XVFB_WAIT", "1"),
+        ],
+    );
+    let outcome = client.generate("", Some(60), CALL_WAIT);
+    assert!(outcome.is_error());
+    let summary = call_lines(home.path()).pop().expect("calls.jsonl line");
+    drop(client);
+    let steps: Vec<Value> = log_lines(home.path())
+        .into_iter()
+        .filter(|line| line["fields"]["step"] == "validate")
+        .collect();
+    assert_eq!(steps.len(), 1, "one validate line");
+    let line = &steps[0];
+    assert_eq!(line["fields"]["outcome"], "ok");
+    assert!(line["fields"]["duration_ms"].is_u64(), "{line}");
+    let call_id = summary["call_id"].as_str().unwrap();
+    assert!(line.to_string().contains(call_id), "call_id: {line}");
+    let trace_id = line["span"]["trace_id"].as_str().unwrap_or_default();
+    assert!(hex32_nonzero(trace_id), "trace_id: {line}");
+}
+
+/// Every step line carries the call's `trace_id` even with OTLP off, equal to `calls.jsonl`.
+#[test]
+#[serial]
+fn step_lines_carry_the_trace_id_of_calls_jsonl() {
+    let home = tempfile::tempdir().unwrap();
+    let (mut client, _) = McpClient::start_with(
+        Some(home.path()),
+        Some("http://127.0.0.1:9/"),
+        &[
+            ("AZAM_IMAGES_DISPLAY", DEAD_DISPLAY),
+            ("AZAM_IMAGES_XVFB_WAIT", "1"),
+        ],
+    );
+    assert!(client
+        .generate("um gato azul", Some(60), CALL_WAIT)
+        .is_error());
+    let summary = call_lines(home.path()).pop().expect("calls.jsonl line");
+    drop(client);
+    let trace_id = summary["trace_id"].as_str().unwrap_or_default();
+    assert!(hex32_nonzero(trace_id), "calls.jsonl trace_id: {summary}");
+    let line = log_lines(home.path())
+        .into_iter()
+        .find(|line| line["fields"]["step"] == "xvfb")
+        .expect("xvfb line");
+    assert_eq!(line["span"]["trace_id"], trace_id, "{line}");
+}
