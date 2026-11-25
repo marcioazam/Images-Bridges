@@ -154,7 +154,7 @@ Donos por arquivo (sequência serializa sobreposições)
 10. Opções do generate_image e esforço Alta
 - agente: swarm-worker (Sonnet, high).
 - arquivos: `src/chatgpt/{attach.rs,options.rs,flow.rs,compose.rs,selectors.rs,download.rs}`, `src/config.rs`, `src/mcp.rs`.
-- ação: passo `reasoning` antes de digitar (ordem conforme `docs/chatgpt-element-map.md`: depois de Create image se o controle existir nesse modo), clique confiável, confirma rótulo Alta/High, ausente → `unavailable` (AC18); params `reference_images`, `aspect_ratio` (`1:1,2:3,3:2,3:4,4:3,9:16,16:9,21:9`), `transparent_background`, `conversation_url`, `output_dir`, `filename` validados antes do Chrome (A4, AC10, AC13); anexo por `DOM.setFileInputFiles` no `file_input` do mapa e espera dos previews; sufixo de prompt em inglês para proporção/transparência; conversa existente compara `src`/ids antes e depois após hidratação estável; `create_new` com sufixos; dimensões lidas do cabeçalho PNG/JPEG/WebP.
+- ação: passo `reasoning` depois de `create_image` e antes de `type`, com a receita confirmada na tarefa 8: clique confiável em `button[aria-label="Select ChatGPT model"]` (fallback ARIA: menu "Select ChatGPT model"), item "Power" focado, ArrowRight até `span[role=slider]` ter `aria-valuenow == aria-valuemax`, Escape, confirmar o texto do botão High/Alta; se já está em High, só confirma (0 cliques); ausente → `unavailable` (AC18). Ordem do fluxo após a tarefa 9: `new_chat` (limpa rascunho com Ctrl+A+Backspace) → `create_image` (pílula `[data-system-hint-type="picture_v2"]`) → `reasoning` → `attach` → `type` (Ctrl+End + insertText) → `send`. O anexo entra depois da pílula e não pode usar Ctrl+A; params `reference_images`, `aspect_ratio` (`1:1,2:3,3:2,3:4,4:3,9:16,16:9,21:9`), `transparent_background`, `conversation_url`, `output_dir`, `filename` validados antes do Chrome (A4, AC10, AC13); anexo por `DOM.setFileInputFiles` no `file_input` do mapa e espera dos previews; sufixo de prompt em inglês para proporção/transparência; conversa existente compara `src`/ids antes e depois após hidratação estável; `create_new` com sufixos; dimensões lidas do cabeçalho PNG/JPEG/WebP.
 - after: 9
 - AC: AC9, AC10, AC11, AC12, AC13, AC18
 - check: `cargo check`; unit tests de validação, sufixo, nomes sem colisão, dimensões e decisão `reasoning_effort`.
@@ -233,7 +233,11 @@ Donos por arquivo (sequência serializa sobreposições)
 | # | tarefa | prompt/caso | resultado |
 |---|---|---|---|
 | 1 | 8 | prompt deer 1.827 chars (sessão 18-41-07), timeout 480 | erro reproduzido: `composer_stuck` em 11,9 s, call_id `01a214d7-9237-7261-b7db-2c7af588623c` |
-| — | 8 | 2ª geração de repro não usada: causa observada com evidência | 1/10 usadas |
+| — | 8 | 2ª geração de repro não usada: causa observada com evidência | — |
+| — | 9 | validação do 1º fix (952ede8): falhou ANTES do envio (`não consegui limpar um rascunho antigo`, call_id `01a214e3…`): não conta | — |
+| 2? | 9 | validação do 2º fix (8f58e9f), mesmo prompt deer | em andamento |
+
+Usadas: 1 confirmada (+1 em andamento). Restantes para a tarefa 14: 8 (ou 7).
 
 ## Surpresas
 - 2026-11-25 (tarefa 8): o erro do composer não depende só do tamanho: a 1ª falha (raposa) tinha 207 chars; falhas com 207, 1.400, 1.827 e 515 chars; sucesso com 87.
@@ -242,6 +246,7 @@ Donos por arquivo (sequência serializa sobreposições)
 - 2026-11-25 (tarefa 3): o worker rodou `login` para verificar logs, o que abriu o Chrome do perfil real no desktop até o timeout de 900 s; foi encerrado pelo PID. Briefs seguintes proíbem `login`.
 
 ## Decisões
+- 2026-11-25 (atualização do plano a pedido do usuário): tarefa 9 teve 2 rodadas (952ede8 preservava a pílula por Range, mas o ProseMirror real não apagava o rascunho restaurado; 8f58e9f limpa com Ctrl+A+Backspace antes de `create_image` e digita com Ctrl+End). Tarefa 10 herda a ordem do fluxo e a receita de esforço confirmadas na tarefa 8. Regra do ledger: só conta tentativa que chegou ao passo `send`.
 - 2026-11-25 (tarefa 8): causa do erro do composer, observada no artefato `01a214d7…` (`docs/evidence/sota/live1-*`): (1) `composer_state_script` lê `innerText` do composer, que inclui o texto da pílula `Create image` (`span contenteditable=false`); `clear_composer` vê "rascunho", `focus_composer_script` faz `selectAllChildren` e Backspace/`insertText` apagam a pílula (screenshot sem pílula) — o modo imagem se perde em toda chamada; (2) o clique confiável no Send usa um ponto medido enquanto o composer cresce para várias linhas (Send em y≈357 vazio, y≈446 com o texto): o clique cai no texto, nada é enviado e o estado final é Send visível/habilitado com o texto intacto. Explica o padrão: 87 chars (1 linha) ok; 207/515/1.400/1.827 chars (várias linhas) falham. Hipóteses send_disabled e slowclear descartadas pelo estado `send.disabled=false`, `stop.visible=false`, URL sem `/c/`. A 2ª geração de repro não foi gasta.
 - 2026-11-25 (tarefa 8): console mostrou React #418 (hidratação) e Statsig; sem relação comprovada com o envio.
 - 2026-11-25 (tarefa 2): `browser/mod.rs` usa `chatgpt::selectors::PAGE_STATE_SCRIPT` (uso circular entre módulos do mesmo crate, válido em Rust); aceito para não mudar lógica no refactor.
