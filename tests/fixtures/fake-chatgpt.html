@@ -9,6 +9,11 @@
   #menu.open { display: flex; }
   #menu button { text-align: left; padding: 8px; }
   .pill { background: #def; padding: 2px 8px; border-radius: 8px; }
+  #rmenu { position: fixed; left: 300px; bottom: 110px; width: 220px; background: #fff; border: 1px solid #888; padding: 8px; }
+  #previews { display: flex; gap: 4px; }
+  [role=slider] { display: inline-block; width: 60px; height: 8px; background: #bbb; }
+  [role=progressbar] { display: inline-block; width: 12px; height: 12px; background: #999; }
+  .preview { display: flex; align-items: center; gap: 2px; }
   [hidden] { display: none !important; }
   img { max-width: 128px; }
   /* growsend: Send starts 90px up and slides down (400 ms) once the prompt is long. */
@@ -25,14 +30,19 @@
 </main>
 <form id="form" onsubmit="return false">
   <button type="button" id="plus" aria-label="Add files and more">+</button>
-  <button type="button" id="reasoning" aria-label="Reasoning effort">Thinking</button>
-  <input type="file" id="file" accept="image/*" hidden>
+  <button type="button" id="reasoning" aria-label="Select ChatGPT model" aria-haspopup="menu" aria-expanded="false">Medium</button>
+  <input type="file" id="file" accept="image/*" multiple hidden>
+  <input type="file" id="decoy" hidden>
+  <div id="previews"></div>
   <span id="lbl-plus" hidden>Add files and more</span><span id="lbl-send" hidden>Send</span>
   <span id="pillslot"></span>
   <div contenteditable="true" role="textbox" aria-label="Ask ChatGPT" id="composer"></div>
   <button type="button" id="send" aria-label="Send">&#8593;</button>
   <button type="button" id="stop" aria-label="Stop" hidden>&#9632;</button>
 </form>
+<div id="rmenu" role="menu" aria-label="Select ChatGPT model" hidden>
+  <div role="menuitem" tabindex="0" id="power" aria-keyshortcuts="ArrowLeft ArrowRight">Power <span role="slider" aria-valuemin="0" aria-valuemax="2" aria-valuenow="1"></span></div>
+</div>
 <div id="menu">
   <button type="button" data-item="image"><span>Create image</span></button>
   <button type="button" data-item="viz"><span>Visualize anything</span></button>
@@ -95,6 +105,39 @@
   // noplus: the attachments menu button is gone (UI change).
   if (mode === 'noplus') $('plus').remove();
 
+  // Reasoning effort (real structure): the button text is the level; its menu focuses "Power"
+  // and holds a slider that ArrowRight/ArrowLeft move. `noreasoning` has no control at all;
+  // `higheffort` starts at High (no click needed). `reasoningClicks` goes out with the send.
+  const levels = ['Low', 'Medium', 'High'];
+  let reasoningClicks = 0;
+  if (has('noreasoning')) {
+    $('reasoning').remove();
+    $('rmenu').remove();
+  } else {
+    const slider = $('rmenu').querySelector('[role=slider]');
+    const setLevel = (value) => {
+      const level = Math.max(0, Math.min(2, value));
+      slider.setAttribute('aria-valuenow', String(level));
+      $('reasoning').textContent = levels[level];
+    };
+    if (has('higheffort')) setLevel(2);
+    const closeMenu = () => { $('rmenu').hidden = true; $('reasoning').setAttribute('aria-expanded', 'false'); };
+    $('reasoning').addEventListener('click', () => {
+      reasoningClicks += 1;
+      $('rmenu').hidden = !$('rmenu').hidden;
+      $('reasoning').setAttribute('aria-expanded', String(!$('rmenu').hidden));
+      if (!$('rmenu').hidden) $('power').focus();
+    });
+    $('rmenu').addEventListener('keydown', (event) => {
+      const now = Number(slider.getAttribute('aria-valuenow'));
+      if (event.key === 'ArrowRight') setLevel(now + 1);
+      else if (event.key === 'ArrowLeft') setLevel(now - 1);
+      else if (event.key === 'Escape') { closeMenu(); $('reasoning').focus(); }
+      else return;
+      event.preventDefault();
+    });
+  }
+
   // pill: the image-mode pill lives INSIDE the composer as a non-editable span and is required
   // to get an image; clearing/typing that destroys it yields a text-only reply.
   if (has('growsend')) $('form').classList.add('gs');
@@ -114,9 +157,53 @@
   });
 
   // map --attach: the page shows what the file input received.
+  // decoyfirst: a second, image-less file input comes first in the DOM (the flow must prefer
+  // the one that accepts images).
+  if (has('decoyfirst')) $('file').before($('decoy'));
+  $('decoy').addEventListener('change', () => { $('log').textContent = 'wrong-input'; });
   $('file').addEventListener('change', () => {
     $('log').textContent = 'attached:' + [...$('file').files].map((file) => file.name).join(',');
+    // Each attachment shows a preview with a spinner for ~1 s (upload).
+    for (const file of $('file').files) {
+      const holder = document.createElement('div');
+      holder.className = 'preview';
+      holder.setAttribute('data-testid', 'attachment-preview');
+      holder.dataset.name = file.name;
+      holder.innerHTML = '<img alt="preview"><button type="button" aria-label="Remove file">x</button><span role="progressbar" aria-label="Uploading"></span>';
+      holder.querySelector('img').src = URL.createObjectURL(file);
+      $('previews').appendChild(holder);
+      setTimeout(() => holder.querySelector('[role=progressbar]').remove(), 1000);
+    }
   });
+  // Pill preservation check: a real attachment never removes the pill; `pillloss` does it once.
+  if (has('pillloss')) {
+    $('file').addEventListener('change', () => { document.querySelector('.pill')?.remove(); });
+  }
+
+  // conversation: /c/<id> comes with history that hydrates in two steps (300 ms: turns;
+  // 800 ms: the assistant turn and a generated image whose src is NOT a blob).
+  if (has('conversation') && location.pathname.startsWith('/c/')) {
+    const turn = (role) => {
+      const node = document.createElement('div');
+      node.setAttribute('data-message-author-role', role);
+      $('turns').appendChild(node);
+    };
+    setTimeout(() => turn('user'), 300);
+    setTimeout(() => {
+      turn('assistant');
+      const canvas = document.createElement('canvas');
+      canvas.width = 16;
+      canvas.height = 16;
+      canvas.getContext('2d').fillRect(0, 0, 16, 16);
+      const holder = document.createElement('div');
+      holder.setAttribute('data-testid', 'generated-image-preview');
+      const img = document.createElement('img');
+      img.alt = 'Generated image 0';
+      img.src = canvas.toDataURL('image/png');
+      holder.appendChild(img);
+      $('gallery').appendChild(holder);
+    }, 800);
+  }
   $('plus')?.addEventListener('click', () => $('menu').classList.toggle('open'));
   $('menu').addEventListener('click', (event) => {
     const item = event.target.closest('button');
@@ -144,13 +231,15 @@
     };
   }
 
+  let lastSentText = '';
   const makePng = () => new Promise((resolve) => {
     const canvas = document.createElement('canvas');
     canvas.width = 32;
     canvas.height = 32;
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#3366cc';
-    ctx.fillRect(0, 0, 32, 32);
+    // `transparent`: the typed text asked for no backdrop, so only a small square is drawn.
+    if (/Transparent background/.test(lastSentText)) ctx.fillRect(8, 8, 16, 16); else ctx.fillRect(0, 0, 32, 32);
     canvas.toBlob(resolve, 'image/png');
   });
 
@@ -159,7 +248,21 @@
     // stuck: the message is never accepted, so the text stays in the composer.
     if (mode === 'stuck') return;
     // The test reads this counter on the fixture server: one accepted send = one request.
-    fetch('/__sent', { keepalive: true }).catch(() => {});
+    // It also carries what the test must see at send time: the typed text, the effort button
+    // text, how many reasoning clicks, the previews (and spinners) and the attached names.
+    lastSentText = composerText();
+    const sent = {
+      text: $('composer').innerText,
+      effort: $('reasoning') ? $('reasoning').textContent : 'none',
+      reasoningClicks,
+      previews: document.querySelectorAll('.preview').length,
+      spinners: document.querySelectorAll('[role=progressbar]').length,
+      files: [...$('file').files].map((file) => file.name),
+      decoyFiles: $('decoy').files.length,
+      pill: Boolean($('composer').querySelector('.pill')) || Boolean($('pillslot').querySelector('.pill')),
+      path: location.pathname,
+    };
+    fetch('/__sent?d=' + encodeURIComponent(JSON.stringify(sent)), { keepalive: true }).catch(() => {});
     const hasPill = Boolean($('composer').querySelector('.pill'));
     const turn = document.createElement('div');
     turn.setAttribute('data-message-author-role', 'user');
@@ -167,7 +270,9 @@
     // chatgpt.com empties the composer once the message is accepted (slowclear: 12 s later).
     const clear = () => { $('composer').textContent = ''; };
     if (has('slowclear')) setTimeout(clear, 12000); else clear();
-    history.replaceState(null, '', '/c/00000000-0000-4000-8000-000000000001?mode=' + mode);
+    if (!location.pathname.startsWith('/c/')) {
+      history.replaceState(null, '', '/c/00000000-0000-4000-8000-000000000001?mode=' + mode);
+    }
     $('send').hidden = true;
     $('stop').hidden = false;
     $('log').textContent = 'Working on it';

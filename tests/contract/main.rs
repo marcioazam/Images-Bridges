@@ -4,4 +4,5 @@ mod common;
 mod artifacts;
 mod basic;
 mod cancel;
+mod options;
 mod send;
