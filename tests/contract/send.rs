@@ -93,3 +93,27 @@ fn send_that_never_enables_is_classified_send_disabled() {
     assert_eq!(lines[0]["error_kind"], "send_disabled", "{}", lines[0]);
     assert_eq!(FIXTURE_SENDS.load(Ordering::SeqCst), 0);
 }
+
+/// Live failure: ChatGPT restored the previous 1.8k-char prompt as a draft (no pill); the flow
+/// must clear it before choosing Create image and type after the pill.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn restored_draft_is_cleared_before_the_pill_and_the_pill_survives() {
+    let (home, mut client) = session("mode=draft,pill");
+    let outcome = client.generate("um gato azul", Some(90), CALL_WAIT);
+    assert_image_and_one_send(&outcome);
+    drop(client);
+    drop(home);
+}
+
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn restored_draft_with_pill_and_a_moving_send_generates_an_image() {
+    let (home, mut client) = session("mode=pill,growsend,draft");
+    let outcome = client.generate(&long_prompt(), Some(90), CALL_WAIT);
+    assert_image_and_one_send(&outcome);
+    drop(client);
+    drop(home);
+}

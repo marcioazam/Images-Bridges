@@ -59,7 +59,22 @@
   }
 
   // draft: chatgpt.com restores an unsent draft into the composer.
-  if (mode === 'draft') $('composer').textContent = 'rascunho antigo';
+  // The real editor (ProseMirror) ignores selections a script sets, so Backspace over one does
+  // nothing; only a user-like select-all (Ctrl+A key event) can be deleted.
+  if (has('draft')) {
+    $('composer').textContent = 'rascunho antigo restaurado. '.repeat(65);
+    let scripted = false;
+    for (const name of ['addRange', 'selectAllChildren', 'removeAllRanges']) {
+      const original = Selection.prototype[name];
+      Selection.prototype[name] = function (...args) { scripted = true; return original.apply(this, args); };
+    }
+    $('composer').addEventListener('keydown', (event) => {
+      if (event.ctrlKey && event.key.toLowerCase() === 'a') scripted = false;
+    });
+    $('composer').addEventListener('beforeinput', (event) => {
+      if (scripted && event.inputType.startsWith('delete')) event.preventDefault();
+    });
+  }
   // doubled: the first typed text lands twice (seen once in the spike).
   if (mode === 'doubled') {
     let doubledOnce = false;
@@ -85,9 +100,11 @@
   if (has('growsend')) $('form').classList.add('gs');
   if (has('senddisabled')) $('send').disabled = true;
   let moving = false;
-  const composerText = () => [...$('composer').childNodes]
-    .filter((node) => !(node.nodeType === 1 && node.getAttribute('contenteditable') === 'false'))
-    .map((node) => node.textContent).join('').trim();
+  const composerText = () => {
+    const clone = $('composer').cloneNode(true);
+    clone.querySelectorAll('[contenteditable="false"]').forEach((node) => node.remove());
+    return clone.textContent.trim();
+  };
   $('composer').addEventListener('input', () => {
     if (has('growsend') && composerText().length > 150 && !$('send').classList.contains('grown')) {
       $('send').classList.add('grown');
@@ -106,7 +123,7 @@
     if (!item) return;
     $('menu').classList.remove('open');
     if (item.dataset.item === 'image' && has('pill')) {
-      $('composer').innerHTML = '<span class="pill" contenteditable="false">Create image</span>&nbsp;';
+      $('composer').insertAdjacentHTML('afterbegin', '<p><span class="pill" data-inline-selection-pill data-system-hint-type="picture_v2" contenteditable="false">Create image</span> </p>');
     } else if (item.dataset.item === 'image') {
       $('pillslot').innerHTML = '<span class="pill">Create image</span>';
     }
