@@ -1,0 +1,27 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+     Running unittests src/main.rs (target/debug/build/azam-images-bridge/3fd636047112abe5/out/azam_images_bridge-3fd636047112abe5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s
+
+     Running tests/live.rs (target/debug/build/azam-images-bridge/609049628e072e11/out/live-609049628e072e11)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/mcp_contract.rs (target/debug/build/azam-images-bridge/902e9c1492e14f4a/out/mcp_contract-902e9c1492e14f4a)
+
+running 7 tests
+test concurrent_calls_on_one_home_do_not_overlap ... ok
+test logged_out_reports_login_required ... ok
+test never_finishing_generation_times_out ... ok
+test non_image_bytes_are_rejected_without_writing ... ok
+test ok_saves_png_and_returns_path_chat_and_image_block ... ok
+test refusal_returns_the_assistant_text ... ok
+test slow_generation_emits_progress ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 103.46s
+
+EXIT=0

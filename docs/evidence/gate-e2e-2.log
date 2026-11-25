@@ -1,0 +1,3 @@
+Não gerei nenhuma imagem, então não há caminho de arquivo para informar. A chamada a `mcp__azam_images_bridge__generate_image` falhou com o erro `login necessário: rode \`azam-images-bridge login\``.
+
+Rode `azam-images-bridge login` no seu terminal para entrar no ChatGPT no Chrome dedicado. Depois disso, a geração pode ser feita de novo.

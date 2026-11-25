@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running tests/live.rs (target/debug/build/azam-images-bridge/609049628e072e11/out/live-609049628e072e11)
+
+running 1 test
+test live_generates_image_on_chatgpt ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 42.09s
+
+EXIT=0

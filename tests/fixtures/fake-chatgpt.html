@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Fake ChatGPT</title>
+<style>
+  body { font-family: sans-serif; margin: 0; }
+  main { min-height: 300px; padding: 16px; }
+  form { position: fixed; left: 40px; right: 40px; bottom: 40px; border: 1px solid #888; padding: 8px; display: flex; gap: 8px; align-items: center; }
+  [role="textbox"] { flex: 1; min-height: 28px; outline: 1px solid #ccc; }
+  #menu { position: fixed; left: 40px; bottom: 110px; width: 260px; background: #fff; border: 1px solid #888; display: none; flex-direction: column; }
+  #menu.open { display: flex; }
+  #menu button { text-align: left; padding: 8px; }
+  .pill { background: #def; padding: 2px 8px; border-radius: 8px; }
+  [hidden] { display: none !important; }
+  img { max-width: 128px; }
+</style></head>
+<body>
+<header id="top"></header>
+<main id="main">
+  <div id="toggle"><button aria-pressed="true">Chat</button><button aria-pressed="false">Work</button></div>
+  <div id="log"></div>
+  <div data-testid="generated-image-gallery" id="gallery"></div>
+</main>
+<form id="form" onsubmit="return false">
+  <button type="button" id="plus" aria-label="Add files and more">+</button>
+  <span id="pillslot"></span>
+  <div contenteditable="true" role="textbox" aria-label="Ask ChatGPT" id="composer"></div>
+  <button type="button" id="send" aria-label="Send">&#8593;</button>
+  <button type="button" id="stop" aria-label="Stop" hidden>&#9632;</button>
+</form>
+<div id="menu">
+  <button type="button" data-item="image"><span>Create image</span></button>
+  <button type="button" data-item="viz"><span>Visualize anything</span></button>
+  <button type="button" data-item="think"><span>Thinking</span></button>
+  <button type="button" data-item="research"><span>Deep research</span></button>
+</div>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const mode = q.get('mode') || 'ok';
+  // Generation length in ms: slow ~12 s by default, `delay` overrides (e.g. 40000).
+  const delay = Number(q.get('delay')) || (mode === 'slow' ? 12000 : 1500);
+  const $ = (id) => document.getElementById(id);
+
+  if (mode === 'logged_out') {
+    $('form').remove();
+    $('menu').remove();
+    $('toggle').remove();
+    $('top').innerHTML = '<button type="button">Log in</button> <a href="#">Sign up</a>';
+    return;
+  }
+
+  // draft: chatgpt.com restores an unsent draft into the composer.
+  if (mode === 'draft') $('composer').textContent = 'rascunho antigo';
+  // doubled: the first typed text lands twice (seen once in the spike).
+  if (mode === 'doubled') {
+    let doubledOnce = false;
+    $('composer').addEventListener('input', () => {
+      if (doubledOnce) return;
+      doubledOnce = true;
+      $('composer').textContent = $('composer').textContent + $('composer').textContent;
+    });
+  }
+  // noplus: the attachments menu button is gone (UI change).
+  if (mode === 'noplus') $('plus').remove();
+
+  $('plus')?.addEventListener('click', () => $('menu').classList.toggle('open'));
+  $('menu').addEventListener('click', (event) => {
+    const item = event.target.closest('button');
+    if (!item) return;
+    $('menu').classList.remove('open');
+    if (item.dataset.item === 'image') {
+      $('pillslot').innerHTML = '<span class="pill">Create image</span>';
+    }
+  });
+  document.querySelectorAll('#toggle button').forEach((button) => button.addEventListener('click', () => {
+    document.querySelectorAll('#toggle button').forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
+  }));
+
+  if (mode === 'notimage') {
+    // The <img> loads, but the page-side fetch of its src returns non-image bytes.
+    const realFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = String(input);
+      if (url.startsWith('blob:') || url.startsWith('data:')) {
+        return Promise.resolve(new Response(new Blob(['this is not an image'], { type: 'text/plain' })));
+      }
+      return realFetch(input, init);
+    };
+  }
+
+  const makePng = () => new Promise((resolve) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 32;
+    canvas.height = 32;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#3366cc';
+    ctx.fillRect(0, 0, 32, 32);
+    canvas.toBlob(resolve, 'image/png');
+  });
+
+  $('send').addEventListener('click', () => {
+    if (!$('composer').innerText.trim()) return;
+    // stuck: the message is never accepted, so the text stays in the composer.
+    if (mode === 'stuck') return;
+    // chatgpt.com empties the composer once the message is accepted.
+    $('composer').textContent = '';
+    history.replaceState(null, '', '/c/00000000-0000-4000-8000-000000000001?mode=' + mode);
+    $('send').hidden = true;
+    $('stop').hidden = false;
+    $('log').textContent = 'Working on it';
+    if (mode === 'never') return;
+    setTimeout(async () => {
+      if (mode === 'refuse') {
+        $('log').textContent = "I can't help with that.";
+      } else {
+        const blob = await makePng();
+        const holder = document.createElement('div');
+        holder.setAttribute('data-testid', 'generated-image-preview');
+        const img = document.createElement('img');
+        img.alt = 'Generated image 1';
+        img.src = URL.createObjectURL(blob);
+        holder.appendChild(img);
+        $('gallery').appendChild(holder);
+        $('log').textContent = '';
+      }
+      $('stop').hidden = true;
+    }, delay);
+  });
+})();
+</script>
+</body></html>

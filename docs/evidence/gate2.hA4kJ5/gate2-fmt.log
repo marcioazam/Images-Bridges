@@ -1,0 +1,13 @@
+Diff in /home/marcio/source/azam-images-bridge/src/browser/process.rs:374:
+         std::thread::sleep(Duration::from_millis(300));
+         terminate_process_group(&mut child);
+         let marks = fs::read_to_string(&marks).unwrap_or_default();
+[31m-        assert!(marks.contains("leader-term"), "leader must shut down: {marks:?}");
+(B[m[32m+        assert!(
+(B[m[32m+            marks.contains("leader-term"),
+(B[m[32m+            "leader must shut down: {marks:?}"
+(B[m[32m+        );
+(B[m         assert!(
+             !marks.contains("helper-term"),
+             "helpers must not get SIGTERM while the leader shuts down: {marks:?}"
+EXIT=1

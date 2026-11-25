@@ -1,0 +1,56 @@
+info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by passing --no-cfg-coverage
+   Compiling azam-images-bridge v0.1.0 (/home/marcio/source/azam-images-bridge)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.20s
+     Running unittests src/main.rs (target/llvm-cov-target/debug/build/azam-images-bridge/3fd636047112abe5/out/azam_images_bridge-3fd636047112abe5)
+
+running 37 tests
+test browser::compose::tests::composer_check_accepts_reflowed_whitespace ... ok
+test browser::compose::tests::composer_check_rejects_a_short_draft_around_a_long_pack ... ok
+test browser::compose::tests::composer_check_rejects_drafts_doubling_and_truncation ... ok
+test browser::download::tests::file_names_follow_the_pattern ... ok
+test browser::download::tests::save_all_rejects_an_invalid_image_without_writing_anything ... ok
+test browser::download::tests::save_all_writes_private_files_and_returns_the_bytes ... ok
+test browser::download::tests::sniff_detects_the_three_formats_and_rejects_the_rest ... ok
+test browser::flow::tests::a_stop_flash_resets_the_stable_count ... ok
+test browser::flow::tests::an_image_marks_the_start_for_a_fast_page ... ok
+test browser::flow::tests::ends_after_two_idle_polls_with_an_image ... ok
+test browser::flow::tests::idle_before_the_start_is_not_the_end_until_the_grace_passes ... ok
+test browser::flow::tests::no_image_after_the_end_is_reported ... ok
+test browser::flow::tests::poll_state_parses_from_json ... ok
+test browser::flow::tests::refusal_keeps_the_last_500_chars_with_collapsed_whitespace ... ok
+test browser::flow::tests::timeout_message_names_the_seconds ... ok
+test browser::process::tests::devtools_request_uses_http_1_1_and_closes ... ok
+test browser::process::tests::http_response_is_split_and_status_checked ... ok
+test browser::process::tests::profile_lock_is_taken_when_released_during_the_wait ... ok
+test browser::process::tests::profile_lock_waits_then_fails_at_the_deadline_and_frees_on_drop ... ok
+test browser::process::tests::profile_names_match_whole_paths_with_either_separator ... ok
+test browser::process::tests::response_completes_at_content_length ... ok
+test browser::process::tests::sweeping_kills_only_processes_on_the_profile ... ok
+test browser::process::tests::terminate_signals_only_the_leader_while_it_shuts_down ... ok
+test browser::process::tests::the_service_browser_stays_on_the_x_display_and_login_stays_visible ... ok
+test browser::selectors::tests::click_script_wraps_the_finder ... ok
+test browser::selectors::tests::fetch_script_encodes_the_source_as_a_json_string ... ok
+test browser::selectors::tests::scripts_embed_every_selector_as_json ... ok
+test browser::selectors::tests::selector_lists_have_fallbacks ... ok
+test config::tests::home_resolution_prefers_the_override ... ok
+test config::tests::paths_follow_the_layout ... ok
+test config::tests::request_validation_bounds ... ok
+test config::tests::url_defaults_and_accepts_only_allowed_forms ... ok
+test mcp::tests::errors_are_tool_errors ... ok
+test mcp::tests::info_names_the_server_and_enables_tools ... ok
+test mcp::tests::only_small_images_become_image_blocks ... ok
+test mcp::tests::summary_lists_each_image_and_the_chat ... ok
+test tests::subcommands_parse ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s
+
+     Running tests/live.rs (target/llvm-cov-target/debug/build/azam-images-bridge/609049628e072e11/out/live-609049628e072e11)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/mcp_contract.rs (target/llvm-cov-target/debug/build/azam-images-bridge/902e9c1492e14f4a/out/mcp_contract-902e9c1492e14f4a)
+
+running 10 tests
+test concurrent_calls_on_one_home_do_not_overlap ... EXIT=143

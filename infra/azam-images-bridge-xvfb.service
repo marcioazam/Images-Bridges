@@ -1,0 +1,19 @@
+[Unit]
+Description=Xvfb :94 for azam-images-bridge (dedicated Chrome for ChatGPT image generation)
+Documentation=file://%h/source/azam-images-bridge/docs/2026-11-25-azam-images-bridge.md
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/Xvfb :94 -screen 0 1280x800x24 -nolisten tcp
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/tmp
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

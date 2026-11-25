@@ -1,0 +1,24 @@
+martha-voz is derived from GPTVoice (https://github.com/mutedvector/gptvoice-discord),
+MIT License, Copyright (c) 2026 mutedvector, at commit
+f85485a1c9505c30b6cd9309f0b29a8cc00ca10c.
+
+Vendored and adapted from upstream:
+  - src-tauri/src/audio.rs     -> src/audio/        (latency diagnostics removed, Tauri runtime replaced by tokio)
+  - src-tauri/src/browser.rs   -> src/browser/      (CDP client, page-state and voice start logic; Windows
+                                                     window control and voice-settings UI removed; Linux
+                                                     process-group handling added)
+  - src-tauri/src/discord.rs   -> src/discord/      (receive-to-browser relay and output track; panel, global
+                                                     command registration and update checker removed)
+  - src/browser/media-bridge.js -> src/audio/media-bridge.js (getDiagnostics also reports peer
+                                                     connection states); test/browser-media-source.test.js unchanged.
+
+Not used: Tauri, the desktop panel, WebView2, windows-sys, the update checker.
+The upstream license text is in LICENSE.
+
+azam-images-bridge reuses code from martha-voz: os arquivos cdp.rs, process.rs e partes de
+compose.rs/selectors.rs foram copiados de AI-Team.wt/martha-voz (worktree feat/martha-voz sem
+commit) em 2026-11-25. sha256 dos arquivos-fonte copiados (services/martha-voz/src/browser/):
+  5d3bb92ddc5a163aebb2679c45fa3148ac5fc51472d8bf5ca401368e1b052f21  cdp.rs
+  491e1d1f315679bf50a2d933f4c131a8928ca351b3cc6f7f2e082c941dae9454  process.rs
+  259077b053186afc18ed3720a6dc2df1c0eb4e8ebf99753ecd1be8339feacfde  compose.rs
+  9274e7f0923af5aca94dc6e16891032f02b66a0fe34b0b5169420129e73ea381  selectors.rs

@@ -1,0 +1,63 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running unittests src/main.rs (target/debug/build/azam-images-bridge/3fd636047112abe5/out/azam_images_bridge-3fd636047112abe5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out; finished in 0.00s
+
+     Running tests/live.rs (target/debug/build/azam-images-bridge/609049628e072e11/out/live-609049628e072e11)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/mcp_contract.rs (target/debug/build/azam-images-bridge/902e9c1492e14f4a/out/mcp_contract-902e9c1492e14f4a)
+
+running 7 tests
+test concurrent_calls_on_one_home_do_not_overlap ... FAILED
+test logged_out_reports_login_required ... ok
+test never_finishing_generation_times_out ... FAILED
+test non_image_bytes_are_rejected_without_writing ... ok
+test ok_saves_png_and_returns_path_chat_and_image_block ... FAILED
+test refusal_returns_the_assistant_text ... FAILED
+test slow_generation_emits_progress ... FAILED
+
+failures:
+
+---- concurrent_calls_on_one_home_do_not_overlap stdout ----
+
+thread 'concurrent_calls_on_one_home_do_not_overlap' (3429105) panicked at tests/mcp_contract.rs:226:5:
+o ChatGPT não aceitou a mensagem: o composer ainda contém o texto
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- never_finishing_generation_times_out stdout ----
+
+thread 'never_finishing_generation_times_out' (3432355) panicked at tests/mcp_contract.rs:165:5:
+o ChatGPT não aceitou a mensagem: o composer ainda contém o texto
+
+---- ok_saves_png_and_returns_path_chat_and_image_block stdout ----
+
+thread 'ok_saves_png_and_returns_path_chat_and_image_block' (3434761) panicked at tests/mcp_contract.rs:103:5:
+Object {"content": Array [Object {"text": String("o ChatGPT não aceitou a mensagem: o composer ainda contém o texto"), "type": String("text")}], "isError": Bool(true)}
+
+---- refusal_returns_the_assistant_text stdout ----
+
+thread 'refusal_returns_the_assistant_text' (3435947) panicked at tests/mcp_contract.rs:149:5:
+o ChatGPT não aceitou a mensagem: o composer ainda contém o texto
+
+---- slow_generation_emits_progress stdout ----
+
+thread 'slow_generation_emits_progress' (3437085) panicked at tests/mcp_contract.rs:196:5:
+Object {"content": Array [Object {"text": String("o ChatGPT não aceitou a mensagem: o composer ainda contém o texto"), "type": String("text")}], "isError": Bool(true)}
+
+
+failures:
+    concurrent_calls_on_one_home_do_not_overlap
+    never_finishing_generation_times_out
+    ok_saves_png_and_returns_path_chat_and_image_block
+    refusal_returns_the_assistant_text
+    slow_generation_emits_progress
+
+test result: FAILED. 2 passed; 5 failed; 0 ignored; 0 measured; 3 filtered out; finished in 92.28s
+
+error: test failed, to rerun pass `--test mcp_contract`

@@ -1,0 +1,3 @@
+Não consegui gerar a imagem, então não há arquivo para informar. A ferramenta `mcp__azam_images_bridge__generate_image` foi carregada e chamada com o prompt 'um gato azul em aquarela', mas respondeu: `login necessário: rode \`azam-images-bridge login\``.
+
+Para resolver, rode `azam-images-bridge login` e entre na conta do ChatGPT no Chrome dedicado; depois a chamada pode ser repetida. Eu não fiz o login porque ele precisa ser feito por você no navegador.

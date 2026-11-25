@@ -1,0 +1,351 @@
+//! The ChatGPT "Create image" flow: login check → new chat → Chat mode → `+` → Create image →
+//! prompt → send → wait → download. Pure decisions (end of generation, refusal text) are
+//! separated from the CDP steps so they can be unit-tested.
+
+use super::{download::SavedImage, selectors, BrowserSession, Generated, LOGIN_REQUIRED};
+use serde::Deserialize;
+use serde_json::Value;
+use std::time::Duration;
+use tokio::time::{sleep, timeout_at, Instant};
+use tracing::{info, warn};
+
+const LOGIN_WAIT: Duration = Duration::from_secs(15);
+const LOGIN_POLL: Duration = Duration::from_millis(500);
+/// Consecutive polls with a visible "Log in" control before giving up early.
+const LOGIN_PROMPT_POLLS: u32 = 4;
+const COMPOSER_WAIT: Duration = Duration::from_secs(15);
+const HYDRATION_SETTLE: Duration = Duration::from_millis(800);
+const STEP_WAIT: Duration = Duration::from_secs(5);
+const MODE_SETTLE: Duration = Duration::from_millis(500);
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Without a Stop button or image seen this long after sending, the generation is taken as
+/// started anyway (a very fast answer, or a page without Stop).
+const START_GRACE: Duration = Duration::from_secs(10);
+/// Polls in a row without Stop that mark the end of the generation.
+const STABLE_POLLS: u32 = 2;
+const MAX_POLL_ERRORS: u32 = 5;
+const REFUSAL_MAX_CHARS: usize = 500;
+const CREATE_IMAGE_ATTEMPTS: u32 = 2;
+
+#[derive(Debug, Deserialize)]
+pub(super) struct PollState {
+    pub(super) url: String,
+    pub(super) generating: bool,
+    pub(super) image_count: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Outcome {
+    Continue,
+    /// Generation ended and at least one image is in the gallery.
+    Done,
+    /// Generation ended without an image (refusal or usage limit).
+    NoImage,
+}
+
+/// Decides when the generation is over: Stop gone for `STABLE_POLLS` polls in a row, counted
+/// only after the generation is known to have started.
+#[derive(Debug, Default)]
+pub(super) struct EndTracker {
+    started: bool,
+    idle_polls: u32,
+}
+
+impl EndTracker {
+    pub(super) fn observe(&mut self, state: &PollState, since_send: Duration) -> Outcome {
+        if state.generating {
+            self.started = true;
+            self.idle_polls = 0;
+            return Outcome::Continue;
+        }
+        if !self.started {
+            self.started = state.image_count > 0 || since_send >= START_GRACE;
+        }
+        if !self.started {
+            return Outcome::Continue;
+        }
+        self.idle_polls += 1;
+        if self.idle_polls < STABLE_POLLS {
+            Outcome::Continue
+        } else if state.image_count > 0 {
+            Outcome::Done
+        } else {
+            Outcome::NoImage
+        }
+    }
+}
+
+/// Last `REFUSAL_MAX_CHARS` characters of the page text, whitespace collapsed.
+pub(super) fn refusal_message(raw: &str) -> String {
+    let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = text.chars().count();
+    let tail: String = text
+        .chars()
+        .skip(count.saturating_sub(REFUSAL_MAX_CHARS))
+        .collect();
+    if tail.is_empty() {
+        "o ChatGPT respondeu sem imagem".to_owned()
+    } else {
+        format!("o ChatGPT respondeu sem imagem: {tail}")
+    }
+}
+
+pub(super) fn timeout_message(timeout: Duration) -> String {
+    format!("timeout: a geração passou de {} s", timeout.as_secs())
+}
+
+impl BrowserSession {
+    /// Runs the whole flow in a fresh Chrome and always closes it. `deadline` bounds every
+    /// step (the caller's lock wait is already counted); `timeout` only feeds the error text.
+    /// The caller holds the profile lock. `progress` receives a short status text per step.
+    pub async fn generate(
+        &mut self,
+        prompt: &str,
+        deadline: Instant,
+        timeout: Duration,
+        progress: impl Fn(&str),
+    ) -> Result<Generated, String> {
+        let result = match timeout_at(deadline, self.generate_inner(prompt, &progress)).await {
+            Ok(result) => result,
+            Err(_) => Err(timeout_message(timeout)),
+        };
+        self.close();
+        result
+    }
+
+    async fn generate_inner(
+        &mut self,
+        prompt: &str,
+        progress: &impl Fn(&str),
+    ) -> Result<Generated, String> {
+        progress("abrindo o Chrome…");
+        self.start().await?;
+        progress("abrindo o ChatGPT…");
+        self.require_login().await?;
+        self.ensure_new_chat().await?;
+        self.ensure_chat_mode().await?;
+        progress("escolhendo Create image…");
+        self.choose_create_image().await?;
+        progress("enviando o prompt…");
+        self.submit(prompt).await?;
+        let chat_url = self.wait_generation(progress).await?;
+        progress("baixando as imagens…");
+        let images: Vec<SavedImage> = self.download_images().await?;
+        info!(count = images.len(), "images saved");
+        Ok(Generated { chat_url, images })
+    }
+
+    /// Not logged in (or a challenge page) → `LOGIN_REQUIRED`, before typing anything.
+    async fn require_login(&self) -> Result<(), String> {
+        let deadline = Instant::now() + LOGIN_WAIT;
+        let mut prompts = 0;
+        loop {
+            let state = self.page_state().await?;
+            if state.logged_in {
+                return Ok(());
+            }
+            prompts = if state.login_prompt { prompts + 1 } else { 0 };
+            if prompts >= LOGIN_PROMPT_POLLS || Instant::now() >= deadline {
+                return Err(LOGIN_REQUIRED.to_owned());
+            }
+            sleep(LOGIN_POLL).await;
+        }
+    }
+
+    /// `start` already opened the home URL; reload it only if the page landed on an old chat.
+    async fn ensure_new_chat(&mut self) -> Result<(), String> {
+        let path = self.evaluate("location.pathname").await?;
+        if path.as_str().is_some_and(|path| path.starts_with("/c/")) {
+            let home = self.url.clone();
+            self.navigate(&home).await?;
+        }
+        self.wait_for_composer(Instant::now() + COMPOSER_WAIT)
+            .await?;
+        sleep(HYDRATION_SETTLE).await;
+        Ok(())
+    }
+
+    /// Switches to Chat mode when its toggle exists and is not pressed.
+    async fn ensure_chat_mode(&self) -> Result<(), String> {
+        let Some(point) = self.find_point(selectors::CHAT_MODE_FINDER).await? else {
+            info!("no Chat/Work toggle on the page; keeping the current mode");
+            return Ok(());
+        };
+        if point.pressed.as_deref() == Some("false") {
+            self.cdp()?.click_at(point.x, point.y).await?;
+            sleep(MODE_SETTLE).await;
+        }
+        Ok(())
+    }
+
+    /// `+` → "Create image" (trusted clicks), then the pill must show in the composer.
+    async fn choose_create_image(&self) -> Result<(), String> {
+        for attempt in 1..=CREATE_IMAGE_ATTEMPTS {
+            self.click_when_found(
+                selectors::PLUS_SELECTOR,
+                &selectors::plus_finder(),
+                STEP_WAIT,
+            )
+            .await?;
+            match self
+                .click_when_found(
+                    selectors::CREATE_IMAGE_ITEM,
+                    selectors::CREATE_IMAGE_FINDER,
+                    STEP_WAIT,
+                )
+                .await
+            {
+                Ok(()) => break,
+                Err(error) if attempt == CREATE_IMAGE_ATTEMPTS => return Err(error),
+                Err(error) => warn!(%error, "the + menu did not open; clicking + again"),
+            }
+        }
+        let cdp = self.cdp()?;
+        let deadline = Instant::now() + STEP_WAIT;
+        loop {
+            if cdp.evaluate(&selectors::create_image_pill_script()).await? == Value::Bool(true) {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "seletor `{}` não encontrado: o modo imagem não ativou",
+                    selectors::CREATE_IMAGE_PILL
+                ));
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    /// Polls once per second until the generation ends; returns the chat URL. The overall
+    /// deadline is enforced by the caller (`generate`).
+    async fn wait_generation(&self, progress: &impl Fn(&str)) -> Result<String, String> {
+        let cdp = self.cdp()?;
+        let sent = Instant::now();
+        let mut tracker = EndTracker::default();
+        let mut errors = 0;
+        loop {
+            sleep(POLL_INTERVAL).await;
+            progress(&format!("gerando… {}s", sent.elapsed().as_secs()));
+            let value = match cdp.evaluate(&selectors::poll_script()).await {
+                Ok(value) => value,
+                Err(error) => {
+                    errors += 1;
+                    if errors >= MAX_POLL_ERRORS {
+                        return Err(error);
+                    }
+                    continue;
+                }
+            };
+            errors = 0;
+            let state: PollState = serde_json::from_value(value)
+                .map_err(|error| format!("Could not read the generation state: {error}"))?;
+            match tracker.observe(&state, sent.elapsed()) {
+                Outcome::Continue => {}
+                Outcome::Done => return Ok(state.url),
+                Outcome::NoImage => {
+                    let text = self.evaluate(selectors::MAIN_TEXT_SCRIPT).await?;
+                    return Err(refusal_message(text.as_str().unwrap_or_default()));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(generating: bool, image_count: usize) -> PollState {
+        PollState {
+            url: "https://chatgpt.com/c/1".to_owned(),
+            generating,
+            image_count,
+        }
+    }
+
+    const SOON: Duration = Duration::from_secs(2);
+    const LATE: Duration = Duration::from_secs(11);
+
+    #[test]
+    fn poll_state_parses_from_json() {
+        let parsed: PollState = serde_json::from_value(
+            serde_json::json!({"url": "https://chatgpt.com/c/x", "generating": true, "image_count": 2}),
+        )
+        .unwrap();
+        assert!(parsed.generating);
+        assert_eq!(parsed.image_count, 2);
+        assert!(
+            serde_json::from_value::<PollState>(serde_json::json!({"url": "x"})).is_err(),
+            "missing fields must fail"
+        );
+    }
+
+    #[test]
+    fn ends_after_two_idle_polls_with_an_image() {
+        let mut tracker = EndTracker::default();
+        assert_eq!(tracker.observe(&state(true, 0), SOON), Outcome::Continue);
+        assert_eq!(tracker.observe(&state(true, 1), SOON), Outcome::Continue);
+        assert_eq!(tracker.observe(&state(false, 1), SOON), Outcome::Continue);
+        assert_eq!(tracker.observe(&state(false, 1), SOON), Outcome::Done);
+    }
+
+    #[test]
+    fn a_stop_flash_resets_the_stable_count() {
+        let mut tracker = EndTracker::default();
+        tracker.observe(&state(true, 1), SOON);
+        assert_eq!(tracker.observe(&state(false, 1), SOON), Outcome::Continue);
+        assert_eq!(tracker.observe(&state(true, 1), SOON), Outcome::Continue);
+        assert_eq!(tracker.observe(&state(false, 1), SOON), Outcome::Continue);
+        assert_eq!(tracker.observe(&state(false, 1), SOON), Outcome::Done);
+    }
+
+    #[test]
+    fn no_image_after_the_end_is_reported() {
+        let mut tracker = EndTracker::default();
+        tracker.observe(&state(true, 0), SOON);
+        assert_eq!(tracker.observe(&state(false, 0), SOON), Outcome::Continue);
+        assert_eq!(tracker.observe(&state(false, 0), SOON), Outcome::NoImage);
+    }
+
+    #[test]
+    fn idle_before_the_start_is_not_the_end_until_the_grace_passes() {
+        let mut tracker = EndTracker::default();
+        for _ in 0..5 {
+            assert_eq!(tracker.observe(&state(false, 0), SOON), Outcome::Continue);
+        }
+        assert_eq!(tracker.observe(&state(false, 0), LATE), Outcome::Continue);
+        assert_eq!(tracker.observe(&state(false, 0), LATE), Outcome::NoImage);
+    }
+
+    #[test]
+    fn an_image_marks_the_start_for_a_fast_page() {
+        let mut tracker = EndTracker::default();
+        assert_eq!(tracker.observe(&state(false, 1), SOON), Outcome::Continue);
+        assert_eq!(tracker.observe(&state(false, 1), SOON), Outcome::Done);
+    }
+
+    #[test]
+    fn refusal_keeps_the_last_500_chars_with_collapsed_whitespace() {
+        assert_eq!(
+            refusal_message("  Desculpe,\n\n  não   posso\tisso. "),
+            "o ChatGPT respondeu sem imagem: Desculpe, não posso isso."
+        );
+        assert_eq!(refusal_message(" \n "), "o ChatGPT respondeu sem imagem");
+        let long = format!("INICIO {}FIM", "é ".repeat(400));
+        let message = refusal_message(&long);
+        let tail = message
+            .strip_prefix("o ChatGPT respondeu sem imagem: ")
+            .unwrap();
+        assert_eq!(tail.chars().count(), REFUSAL_MAX_CHARS);
+        assert!(tail.ends_with("é FIM"));
+        assert!(!tail.contains("INICIO"));
+    }
+
+    #[test]
+    fn timeout_message_names_the_seconds() {
+        assert_eq!(
+            timeout_message(Duration::from_secs(300)),
+            "timeout: a geração passou de 300 s"
+        );
+    }
+}

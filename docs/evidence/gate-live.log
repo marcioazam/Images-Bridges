@@ -1,0 +1,21 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running tests/live.rs (target/debug/build/azam-images-bridge/609049628e072e11/out/live-609049628e072e11)
+
+running 1 test
+test live_generates_image_on_chatgpt ... FAILED
+
+failures:
+
+---- live_generates_image_on_chatgpt stdout ----
+
+thread 'live_generates_image_on_chatgpt' (3460980) panicked at tests/live.rs:20:5:
+Object {"content": Array [Object {"text": String("login necessário: rode `azam-images-bridge login`"), "type": String("text")}], "isError": Bool(true)}
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    live_generates_image_on_chatgpt
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.51s
+
+error: test failed, to rerun pass `--test live`

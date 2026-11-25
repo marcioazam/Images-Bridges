@@ -1,0 +1,18 @@
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 131.39s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.01s
+browser/cdp.rs                    130                25    80.77%          13                 3    76.92%         102                20    80.39%           0                 0         -
+browser/compose.rs                230                44    80.87%          26                 2    92.31%         164                20    87.80%           0                 0         -
+browser/download.rs               222                32    85.59%          17                 4    76.47%         141                26    81.56%           0                 0         -
+browser/flow.rs                   354                46    87.01%          28                 1    96.43%         233                23    90.13%           0                 0         -
+browser/mod.rs                    138                31    77.54%          22                 4    81.82%         106                17    83.96%           0                 0         -
+browser/process.rs                485               100    79.38%          66                17    74.24%         411                75    81.75%           0                 0         -
+browser/selectors.rs              103                 0   100.00%          17                 0   100.00%         107                 0   100.00%           0                 0         -
+config.rs                         180                 2    98.89%          18                 1    94.44%         127                 1    99.21%           0                 0         -
+main.rs                           100                10    90.00%          10                 0   100.00%          69                 4    94.20%           0                 0         -
+mcp.rs                            193                10    94.82%          27                 3    88.89%         155                 8    94.84%           0                 0         -
+probe.rs                           89                22    75.28%           8                 3    62.50%          51                 6    88.24%           0                 0         -
+TOTAL                            2224               322    85.52%         252                38    84.92%        1666               200    88.00%           0                 0         -
+/home/marcio/source/azam-images-bridge/src/browser/compose.rs: 55-62, 72, 82, 123-126, 141-144, 168-169
+EXIT=0

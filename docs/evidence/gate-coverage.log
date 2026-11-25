@@ -1,0 +1,232 @@
+info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by passing --no-cfg-coverage
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling cfg-if v1.0.5
+   Compiling typenum v1.20.1
+   Compiling pin-project-lite v0.2.18
+   Compiling once_cell v1.21.4
+   Compiling version_check v0.9.5
+   Compiling itoa v1.0.19
+   Compiling serde_core v1.0.229
+   Compiling zeroize v1.9.2
+   Compiling futures-sink v0.3.34
+   Compiling memchr v2.8.3
+   Compiling futures-core v0.3.34
+   Compiling zmij v1.0.23
+   Compiling getrandom v0.3.4
+   Compiling bytes v1.12.2
+   Compiling generic-array v0.14.7
+   Compiling rustls-pki-types v1.16.0
+   Compiling zerocopy v0.8.65
+   Compiling slab v0.4.12
+   Compiling futures-task v0.3.34
+   Compiling autocfg v1.5.1
+   Compiling futures-io v0.3.34
+   Compiling futures-channel v0.3.34
+   Compiling serde v1.0.229
+   Compiling rustls v0.23.46
+   Compiling getrandom v0.4.3
+   Compiling hybrid-array v0.4.15
+   Compiling num-traits v0.2.19
+   Compiling strsim v0.11.1
+   Compiling ident_case v1.0.1
+   Compiling thiserror v2.0.21
+   Compiling untrusted v0.9.0
+   Compiling serde_json v1.0.154
+   Compiling httparse v1.10.1
+   Compiling subtle v2.6.1
+   Compiling rustls-webpki v0.103.17
+   Compiling ref-cast v1.0.27
+   Compiling tracing-core v0.1.36
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.1
+   Compiling digest v0.10.7
+   Compiling cpufeatures v0.2.17
+   Compiling errno v0.3.15
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling socket2 v0.6.5
+   Compiling mio v1.2.5
+   Compiling parking_lot_core v0.9.12
+   Compiling signal-hook-registry v1.4.8
+   Compiling regex-syntax v0.8.12
+   Compiling bitflags v2.13.2
+   Compiling rand_core v0.9.5
+   Compiling log v0.4.35
+   Compiling const-oid v0.10.3
+   Compiling cfg_aliases v0.2.2
+   Compiling unicode-general-category v1.1.0
+   Compiling sha1 v0.10.7
+   Compiling digest v0.11.3
+   Compiling http v1.5.0
+   Compiling nix v0.30.1
+   Compiling webpki-roots v1.0.12
+   Compiling rmcp v3.11.0
+   Compiling rustix v1.1.6
+   Compiling lazy_static v1.5.1
+   Compiling scopeguard v1.2.0
+   Compiling dyn-clone v1.0.20
+   Compiling cpufeatures v0.3.1
+   Compiling regex-automata v0.4.19
+   Compiling data-encoding v2.11.1
+   Compiling smallvec v1.16.6
+   Compiling equivalent v1.0.3
+   Compiling tinyvec v1.13.3
+   Compiling ppv-lite86 v0.2.21
+   Compiling hashbrown v0.17.2
+   Compiling utf-8 v0.7.6
+   Compiling sha2 v0.11.1
+   Compiling lock_api v0.4.14
+   Compiling unicode-normalization v0.1.26
+   Compiling sharded-slab v0.1.7
+   Compiling webpki-roots v0.26.11
+   Compiling rand_chacha v0.9.0
+   Compiling uuid v1.29.3
+   Compiling thread_local v1.1.10
+   Compiling indexmap v2.14.2
+   Compiling futures-macro v0.3.34
+   Compiling tokio-macros v2.7.2
+   Compiling thiserror-impl v2.0.21
+   Compiling serde_derive v1.0.229
+   Compiling darling_core v0.24.1
+   Compiling tracing-attributes v0.1.31
+   Compiling ref-cast-impl v1.0.27
+   Compiling futures-util v0.3.34
+   Compiling serde_derive_internals v0.30.0
+   Compiling tokio v1.54.1
+   Compiling rand v0.9.5
+   Compiling pastey v0.2.3
+   Compiling tracing v0.1.44
+   Compiling percent-encoding v2.3.2
+   Compiling jiff-core v0.1.8
+   Compiling base64 v0.23.1
+   Compiling linux-raw-sys v0.12.1
+   Compiling serial_test_derive v3.5.0
+   Compiling tungstenite v0.26.2
+   Compiling schemars_derive v1.2.3
+   Compiling parking_lot v0.12.5
+   Compiling matchers v0.2.0
+   Compiling base64 v0.22.1
+   Compiling tracing-subscriber v0.3.23
+   Compiling fastrand v2.5.0
+   Compiling jiff v0.2.46
+   Compiling darling_macro v0.24.1
+   Compiling chrono v0.4.45
+   Compiling darling v0.24.1
+   Compiling rmcp-macros v3.11.0
+   Compiling futures-executor v0.3.34
+   Compiling futures v0.3.34
+   Compiling serial_test v3.5.0
+   Compiling schemars v1.2.3
+   Compiling tempfile v3.27.0
+   Compiling tokio-rustls v0.26.6
+   Compiling tokio-util v0.7.20
+   Compiling tokio-tungstenite v0.26.2
+   Compiling azam-images-bridge v0.1.0 (/home/marcio/source/azam-images-bridge)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 22.68s
+     Running unittests src/main.rs (target/llvm-cov-target/debug/build/azam-images-bridge/3fd636047112abe5/out/azam_images_bridge-3fd636047112abe5)
+
+running 36 tests
+test browser::compose::tests::composer_check_accepts_reflowed_whitespace ... ok
+test browser::compose::tests::composer_check_rejects_a_short_draft_around_a_long_pack ... ok
+test browser::compose::tests::composer_check_rejects_drafts_doubling_and_truncation ... ok
+test browser::download::tests::file_names_follow_the_pattern ... ok
+test browser::download::tests::save_all_rejects_an_invalid_image_without_writing_anything ... ok
+test browser::download::tests::save_all_writes_private_files_and_returns_the_bytes ... ok
+test browser::download::tests::sniff_detects_the_three_formats_and_rejects_the_rest ... ok
+test browser::flow::tests::a_stop_flash_resets_the_stable_count ... ok
+test browser::flow::tests::an_image_marks_the_start_for_a_fast_page ... ok
+test browser::flow::tests::ends_after_two_idle_polls_with_an_image ... ok
+test browser::flow::tests::idle_before_the_start_is_not_the_end_until_the_grace_passes ... ok
+test browser::flow::tests::no_image_after_the_end_is_reported ... ok
+test browser::flow::tests::poll_state_parses_from_json ... ok
+test browser::flow::tests::refusal_keeps_the_last_500_chars_with_collapsed_whitespace ... ok
+test browser::flow::tests::timeout_message_names_the_seconds ... ok
+test browser::process::tests::devtools_request_uses_http_1_1_and_closes ... ok
+test browser::process::tests::http_response_is_split_and_status_checked ... ok
+test browser::process::tests::profile_lock_is_taken_when_released_during_the_wait ... ok
+test browser::process::tests::profile_lock_waits_then_fails_at_the_deadline_and_frees_on_drop ... ok
+test browser::process::tests::profile_names_match_whole_paths_with_either_separator ... ok
+test browser::process::tests::response_completes_at_content_length ... ok
+test browser::process::tests::sweeping_kills_only_processes_on_the_profile ... ok
+test browser::process::tests::the_service_browser_stays_on_the_x_display_and_login_stays_visible ... ok
+test browser::selectors::tests::click_script_wraps_the_finder ... ok
+test browser::selectors::tests::fetch_script_encodes_the_source_as_a_json_string ... ok
+test browser::selectors::tests::scripts_embed_every_selector_as_json ... ok
+test browser::selectors::tests::selector_lists_have_fallbacks ... ok
+test config::tests::home_resolution_prefers_the_override ... ok
+test config::tests::paths_follow_the_layout ... ok
+test config::tests::request_validation_bounds ... ok
+test config::tests::url_defaults_and_accepts_only_allowed_forms ... ok
+test mcp::tests::errors_are_tool_errors ... ok
+test mcp::tests::info_names_the_server_and_enables_tools ... ok
+test mcp::tests::only_small_images_become_image_blocks ... ok
+test mcp::tests::summary_lists_each_image_and_the_chat ... ok
+test tests::subcommands_parse ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.37s
+
+     Running tests/live.rs (target/llvm-cov-target/debug/build/azam-images-bridge/609049628e072e11/out/live-609049628e072e11)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/mcp_contract.rs (target/llvm-cov-target/debug/build/azam-images-bridge/902e9c1492e14f4a/out/mcp_contract-902e9c1492e14f4a)
+
+running 10 tests
+test concurrent_calls_on_one_home_do_not_overlap ... FAILED
+test initialize_reports_the_server_name ... ok
+test invalid_requests_are_rejected_without_launching_chrome ... ok
+test logged_out_reports_login_required ... ok
+test never_finishing_generation_times_out ... FAILED
+test non_image_bytes_are_rejected_without_writing ... ok
+test ok_saves_png_and_returns_path_chat_and_image_block ... FAILED
+test refusal_returns_the_assistant_text ... FAILED
+test slow_generation_emits_progress ... FAILED
+test tools_list_exposes_generate_image_with_its_schema ... ok
+
+failures:
+
+---- concurrent_calls_on_one_home_do_not_overlap stdout ----
+
+thread 'concurrent_calls_on_one_home_do_not_overlap' (3449081) panicked at tests/mcp_contract.rs:226:5:
+o ChatGPT não aceitou a mensagem: o composer ainda contém o texto
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- never_finishing_generation_times_out stdout ----
+
+thread 'never_finishing_generation_times_out' (3452548) panicked at tests/mcp_contract.rs:165:5:
+o ChatGPT não aceitou a mensagem: o composer ainda contém o texto
+
+---- ok_saves_png_and_returns_path_chat_and_image_block stdout ----
+
+thread 'ok_saves_png_and_returns_path_chat_and_image_block' (3455591) panicked at tests/mcp_contract.rs:103:5:
+Object {"content": Array [Object {"text": String("o ChatGPT não aceitou a mensagem: o composer ainda contém o texto"), "type": String("text")}], "isError": Bool(true)}
+
+---- refusal_returns_the_assistant_text stdout ----
+
+thread 'refusal_returns_the_assistant_text' (3457033) panicked at tests/mcp_contract.rs:149:5:
+o ChatGPT não aceitou a mensagem: o composer ainda contém o texto
+
+---- slow_generation_emits_progress stdout ----
+
+thread 'slow_generation_emits_progress' (3458658) panicked at tests/mcp_contract.rs:196:5:
+Object {"content": Array [Object {"text": String("o ChatGPT não aceitou a mensagem: o composer ainda contém o texto"), "type": String("text")}], "isError": Bool(true)}
+
+
+failures:
+    concurrent_calls_on_one_home_do_not_overlap
+    never_finishing_generation_times_out
+    ok_saves_png_and_returns_path_chat_and_image_block
+    refusal_returns_the_assistant_text
+    slow_generation_emits_progress
+
+test result: FAILED. 5 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 92.50s
+
+error: test failed, to rerun pass `--test mcp_contract`
+error: process didn't exit successfully: `/home/marcio/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo test --tests --manifest-path /home/marcio/source/azam-images-bridge/Cargo.toml --target-dir /home/marcio/source/azam-images-bridge/target/llvm-cov-target --locked -- --include-ignored --skip live_ --test-threads=1` (exit status: 101)

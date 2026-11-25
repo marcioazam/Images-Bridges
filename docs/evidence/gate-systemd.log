@@ -1,0 +1,6 @@
+/home/marcio/.config/systemd/user/xvfb-automation.service:3: Invalid URL, ignoring: (automation-account:
+/home/marcio/.config/systemd/user/xvfb-automation.service:3: Invalid URL, ignoring: cursor-login/cursor-signup
+/home/marcio/.config/systemd/user/xvfb-automation.service:3: Invalid URL, ignoring: xdotool
+/home/marcio/.config/systemd/user/xvfb-automation.service:3: Invalid URL, ignoring: Turnstile
+/home/marcio/.config/systemd/user/xvfb-automation.service:3: Invalid URL, ignoring: clicks)
+/usr/lib/systemd/user/spice-vdagent.service:23: Unknown key 'StandardError' in section [Install], ignoring.
