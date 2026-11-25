@@ -235,9 +235,9 @@ Donos por arquivo (sequência serializa sobreposições)
 | 1 | 8 | prompt deer 1.827 chars (sessão 18-41-07), timeout 480 | erro reproduzido: `composer_stuck` em 11,9 s, call_id `01a214d7-9237-7261-b7db-2c7af588623c` |
 | — | 8 | 2ª geração de repro não usada: causa observada com evidência | — |
 | — | 9 | validação do 1º fix (952ede8): falhou ANTES do envio (`não consegui limpar um rascunho antigo`, call_id `01a214e3…`): não conta | — |
-| 2? | 9 | validação do 2º fix (8f58e9f), mesmo prompt deer | em andamento |
+| 2 | 9 | validação do 2º fix (8f58e9f), mesmo prompt deer 1.827 chars | OK em 92,3 s: 1 PNG 1.379.602 bytes, send 834 ms, call_id `01a214ec-593c-76df-873d-ae03f27f1a00`, chat `/c/6b076788-…` |
 
-Usadas: 1 confirmada (+1 em andamento). Restantes para a tarefa 14: 8 (ou 7).
+Usadas: 2/10. Restantes para a tarefa 14: 8.
 
 ## Surpresas
 - 2026-11-25 (tarefa 8): o erro do composer não depende só do tamanho: a 1ª falha (raposa) tinha 207 chars; falhas com 207, 1.400, 1.827 e 515 chars; sucesso com 87.
