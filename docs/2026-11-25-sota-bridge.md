@@ -213,7 +213,7 @@ Donos por arquivo (sequência serializa sobreposições)
 - feito: main sincronizado e entregue.
 ## Progresso
 - [x] 1. Registro /docs, branch, tag e backup
-- [ ] 2. Reorganizar módulos e testes por domínio
+- [x] 2. Reorganizar módulos e testes por domínio
 - [ ] 3. Telemetria base: logs, calls.jsonl e OTLP
 - [ ] 4. Instrumentar fluxo, eventos CDP e artefatos
 - [ ] 5. Cancelamento e SIGTERM limpos
@@ -237,6 +237,7 @@ Donos por arquivo (sequência serializa sobreposições)
 ## Surpresas
 
 ## Decisões
+- 2026-11-25 (tarefa 2): `browser/mod.rs` usa `chatgpt::selectors::PAGE_STATE_SCRIPT` (uso circular entre módulos do mesmo crate, válido em Rust); aceito para não mudar lógica no refactor.
 
 ## Resultados
 - Tarefa 1 (2026-11-25): tag `v0.1.0` em `722ea5e`; branch `feat/sota-bridge`; binário v0.1.0 copiado para `~/.local/share/azam-images-bridge/bin/azam-images-bridge.v0.1.0` (3.420.440 bytes, sha256 `26f883bc8ab16460e3025a21a01a92bd1ffa50b8183ef31a0592760d07813312`). Teto de binário (A8): 3.420.440 + 3 MB = 6.566.168 bytes.
