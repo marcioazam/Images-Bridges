@@ -3,6 +3,7 @@
 //! separated from the CDP steps so they can be unit-tested.
 
 use super::{
+    compose::Typed,
     download::SavedImage,
     selectors::{self, Element, Strategy},
     Generated, LOGIN_REQUIRED,
@@ -140,14 +141,28 @@ impl BrowserSession {
         self.start().await?;
         progress("abrindo o ChatGPT…");
         steps.run("login_check", self.require_login()).await?;
-        steps.run("new_chat", self.ensure_new_chat()).await?;
+        steps.run("new_chat", self.fresh_chat()).await?;
         steps.run("chat_mode", self.ensure_chat_mode()).await?;
         progress("escolhendo Create image…");
         steps
             .run("create_image", self.choose_create_image())
             .await?;
         progress("enviando o prompt…");
-        self.submit(prompt).await?;
+        if steps.run("type", self.type_prompt(prompt)).await? == Typed::Dirty {
+            // Clearing text with the pill in place is impossible (Ctrl+A takes the pill):
+            // clear, choose Create image again and type once more.
+            steps.run("new_chat", self.clear_draft()).await?;
+            steps
+                .run("create_image", self.choose_create_image())
+                .await?;
+            if steps.run("type", self.type_prompt(prompt)).await? == Typed::Dirty {
+                return Err(FlowError::new(
+                    ErrorKind::Internal,
+                    "o texto no composer do ChatGPT não confere com o prompt digitado",
+                ));
+            }
+        }
+        self.send_prompt().await?;
         let chat_url = steps.run("wait", self.wait_generation(progress)).await?;
         progress("baixando as imagens…");
         let images: Vec<SavedImage> = self.download_images().await?;
@@ -170,6 +185,12 @@ impl BrowserSession {
             }
             sleep(LOGIN_POLL).await;
         }
+    }
+
+    /// New chat, then an empty composer (a restored draft is cleared before the pill exists).
+    async fn fresh_chat(&mut self) -> Result<(), FlowError> {
+        self.ensure_new_chat().await?;
+        Ok(self.clear_draft().await?)
     }
 
     /// `start` already opened the home URL; reload it only if the page landed on an old chat.

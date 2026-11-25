@@ -54,3 +54,9 @@ Testes com a fixture (`DISPLAY=:94 cargo test --test map_cli -- --ignored`): `mo
 ## Pílula `Create image` (tarefa 9)
 
 A pílula é um `span contenteditable=false` DENTRO do composer. Nunca entra no texto do composer (`composer_state_script` a oculta ao ler `innerText`), o foco deixa o cursor colapsado no fim e limpar rascunho seleciona só o conteúdo editável depois dela; se ela some ao digitar, o envio aborta com `internal`. O Send se move enquanto o composer cresce: o clique espera o ponto estável e confirma com `elementFromPoint`.
+
+### Estrutura real e receitas (probe CDP sem envio, `/tmp/azam-map/composer2`, 2026-11-25)
+
+- Pílula: `span[data-inline-selection-pill][data-system-hint-type="picture_v2"]` (contenteditable=false) dentro do `<p>` do composer, label "Create image"; depois de inserida o `<p>` tem a pílula + um espaço. Seletor css principal de `create_image_pill`: `[data-system-hint-type="picture_v2"]`.
+- Limpar rascunho: foco + Ctrl+A (`modifiers=2`, key `a`, code `KeyA`, vk 65) + Backspace → `<p data-empty-paragraph>`; funciona com qualquer rascunho, mas apaga a pílula, então roda antes de Create image. Seleção por Range de script NÃO apaga no ProseMirror.
+- Digitar mantendo a pílula: foco + Ctrl+End (`End`, vk 35, `modifiers=2`) + `Input.insertText`.

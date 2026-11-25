@@ -10,6 +10,7 @@ use std::time::Duration;
 use tokio::time::{sleep, Instant};
 
 const CLEAR_ATTEMPTS: u32 = 3;
+const CTRL: u32 = 2;
 /// How long the Send button gets to become enabled before the click.
 const SEND_ENABLE_WAIT: Duration = Duration::from_secs(5);
 /// The composer grows while typing and moves Send; the click waits for two equal readings.
@@ -78,6 +79,13 @@ pub(super) fn composer_holds(actual: &str, expected: &str) -> bool {
         .skip(expected_len.saturating_sub(EDGE_CHARS))
         .collect();
     actual.starts_with(&head) && actual.ends_with(&tail)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Typed {
+    Done,
+    /// The composer held other text before or after typing.
+    Dirty,
 }
 
 /// What the page shows after the send was attempted.
@@ -166,54 +174,56 @@ impl BrowserSession {
         .map_err(|error| format!("Could not read the composer state: {error}"))
     }
 
-    async fn press_backspace(&self) -> Result<(), String> {
+    async fn press_key(
+        &self,
+        key: &str,
+        code: &str,
+        vk: u32,
+        modifiers: u32,
+    ) -> Result<(), String> {
         let cdp = self.cdp()?;
         for kind in ["keyDown", "keyUp"] {
             cdp.call(
                 "Input.dispatchKeyEvent",
-                json!({"type": kind, "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8}),
+                json!({"type": kind, "key": key, "code": code, "windowsVirtualKeyCode": vk, "modifiers": modifiers}),
             )
             .await?;
         }
         Ok(())
     }
 
-    /// Focuses the composer in the page; when its css selectors miss, clicks the one found
-    /// through the accessibility tree.
+    /// Focuses the composer and puts the caret at the end of its content (Ctrl+End) without
+    /// touching a pill; when its css selectors miss, clicks the one found through the
+    /// accessibility tree.
     pub(super) async fn focus_composer(&self) -> Result<(), String> {
-        self.focus_composer_with(false).await
-    }
-
-    /// `select_draft` selects the editable content after the pill instead of collapsing the
-    /// caret at the end.
-    async fn focus_composer_with(&self, select_draft: bool) -> Result<(), String> {
         let cdp = self.cdp()?;
-        if cdp
-            .evaluate(&selectors::focus_composer_script(select_draft))
-            .await?
-            == Value::Bool(true)
-        {
-            return Ok(());
-        }
-        match self.try_locate(Element::Composer, false).await? {
-            Some(Located {
-                point: Some((x, y)),
-                ..
-            }) => cdp.click_at(x, y).await,
-            _ => {
-                Err("elemento `composer` não encontrado: não consegui focar o composer".to_owned())
+        if cdp.evaluate(&selectors::focus_composer_script()).await? != Value::Bool(true) {
+            match self.try_locate(Element::Composer, false).await? {
+                Some(Located {
+                    point: Some((x, y)),
+                    ..
+                }) => cdp.click_at(x, y).await?,
+                _ => {
+                    return Err(
+                        "elemento `composer` não encontrado: não consegui focar o composer"
+                            .to_owned(),
+                    )
+                }
             }
         }
+        self.press_key("End", "End", 35, CTRL).await
     }
 
-    /// ChatGPT restores unsent drafts, so the composer is emptied and checked before typing.
-    async fn clear_composer(&self) -> Result<(), String> {
+    /// ChatGPT restores unsent drafts: Ctrl+A + Backspace (which also removes a pill, so this
+    /// runs before Create image) until the composer is empty.
+    pub(super) async fn clear_draft(&self) -> Result<(), String> {
         for _ in 0..CLEAR_ATTEMPTS {
             if self.composer_state().await?.text.trim().is_empty() {
                 return Ok(());
             }
-            self.focus_composer_with(true).await?;
-            self.press_backspace().await?;
+            self.focus_composer().await?;
+            self.press_key("a", "KeyA", 65, CTRL).await?;
+            self.press_key("Backspace", "Backspace", 8, 0).await?;
             sleep(Duration::from_millis(200)).await;
         }
         if self.composer_state().await?.text.trim().is_empty() {
@@ -222,49 +232,43 @@ impl BrowserSession {
         Err("não consegui limpar um rascunho antigo do composer do ChatGPT".to_owned())
     }
 
-    /// Types `text` and checks the composer holds exactly it (the spike once saw it doubled);
-    /// on a mismatch the composer is cleared and typing retried, up to `CLEAR_ATTEMPTS`. A
-    /// `Create image` pill present before typing must still be there after: without it the
+    /// Types `text` after the pill and checks the composer holds exactly it (the spike once saw
+    /// it doubled). Text already in the composer (a draft that came back, a doubled paste)
+    /// cannot be cleared here (Ctrl+A would take the pill): the caller redoes the whole
+    /// sequence. A pill present before typing must still be there after: without it the
     /// message would go out in text mode.
-    async fn type_prompt(&self, text: &str) -> Result<(), FlowError> {
-        let pill_before = self.composer_state().await?.pill;
-        for _ in 0..CLEAR_ATTEMPTS {
-            self.clear_composer().await?;
-            self.focus_composer().await?;
-            self.cdp()?
-                .call("Input.insertText", json!({"text": text}))
-                .await?;
-            let landed = Instant::now() + TYPE_CONFIRM_TIMEOUT;
-            loop {
-                let state = self.composer_state().await?;
-                if state.present && pill_before && !state.pill {
-                    return Err(FlowError::new(
-                        ErrorKind::Internal,
-                        "a pílula Create image foi removida do composer; a mensagem não foi enviada sem o modo imagem",
-                    ));
-                }
-                if state.present && composer_holds(&state.text, text) {
-                    return Ok(());
-                }
-                if Instant::now() >= landed {
-                    break;
-                }
-                sleep(Duration::from_millis(200)).await;
-            }
+    pub(super) async fn type_prompt(&self, text: &str) -> Result<Typed, FlowError> {
+        let before = self.composer_state().await?;
+        if !before.text.trim().is_empty() {
+            return Ok(Typed::Dirty);
         }
-        let _ = self.clear_composer().await;
-        Err(
-            "o texto no composer do ChatGPT não confere com o prompt digitado"
-                .to_owned()
-                .into(),
-        )
+        self.focus_composer().await?;
+        self.cdp()?
+            .call("Input.insertText", json!({"text": text}))
+            .await?;
+        let landed = Instant::now() + TYPE_CONFIRM_TIMEOUT;
+        loop {
+            let state = self.composer_state().await?;
+            if state.present && before.pill && !state.pill {
+                return Err(FlowError::new(
+                    ErrorKind::Internal,
+                    "a pílula Create image foi removida do composer; a mensagem não foi enviada sem o modo imagem",
+                ));
+            }
+            if state.present && composer_holds(&state.text, text) {
+                return Ok(Typed::Done);
+            }
+            if Instant::now() >= landed {
+                return Ok(Typed::Dirty);
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
     }
 
-    /// Types the prompt, sends it (trusted click on a settled Send, Enter as fallback) and
-    /// waits for a sign that it was accepted. Steps: type, send.
-    pub async fn submit(&self, text: &str) -> Result<(), FlowError> {
+    /// Sends the typed prompt (trusted click on a settled Send, Enter as fallback) and waits
+    /// for a sign that it was accepted. Step: send.
+    pub async fn send_prompt(&self) -> Result<(), FlowError> {
         let steps = self.steps.clone();
-        steps.run("type", self.type_prompt(text)).await?;
         steps.run("send", self.click_send_and_confirm()).await
     }
 

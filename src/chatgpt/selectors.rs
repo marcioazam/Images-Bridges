@@ -11,6 +11,8 @@ pub const COMPOSER_SELECTORS: &[&str] = &[
     "textarea[data-testid='prompt-textarea']",
 ];
 
+/// The real pill (`contenteditable=false` inside the composer's `<p>`), confirmed 2026-11-25.
+pub const CREATE_IMAGE_PILL_SELECTOR: &str = r#"[data-system-hint-type="picture_v2"]"#;
 pub const PLUS_SELECTOR: &str = r#"button[aria-label="Add files and more"]"#;
 pub const GALLERY_IMAGE_SELECTOR: &str = r#"[data-testid="generated-image-gallery"] img"#;
 /// The gallery of trending templates also holds `<img>`; those never are results.
@@ -73,31 +75,13 @@ const REASONING_HIGH_FINDER: &str = "[...document.querySelectorAll('[role=menuit
 
 const LOGIN_FINDER: &str = "[...document.querySelectorAll('a,button')].find((element) => visible(element) && /^\\s*(log\\s*in|sign\\s*in|entrar)\\s*$/i.test((element.innerText || '').trim())) || null";
 
-/// Focuses the composer. The caret goes COLLAPSED to the end of the editable content (never
-/// "select all": that would also take the non-editable `Create image` pill). With
-/// `select_draft` the selection covers only the editable content after the last pill, so a
-/// Backspace clears a stale draft and leaves the pill alone.
-pub fn focus_composer_script(select_draft: bool) -> String {
+/// Focuses the composer; the caret is moved by a Ctrl+End key event afterwards (no script
+/// selection: the real editor ignores those, and select-all would take the pill).
+pub fn focus_composer_script() -> String {
     script(format!(
         r#"const composer = firstVisible({composers});
 if (!composer) return false;
 composer.focus();
-if (composer.isContentEditable) {{
-  const range = document.createRange();
-  range.selectNodeContents(composer);
-  if ({select_draft}) {{
-    const pills = composer.querySelectorAll('[contenteditable="false"]');
-    if (pills.length) range.setStartAfter(pills[pills.length - 1]);
-  }} else {{
-    range.collapse(false);
-  }}
-  const selection = window.getSelection();
-  selection.removeAllRanges();
-  selection.addRange(range);
-}} else {{
-  const end = composer.value.length;
-  composer.setSelectionRange?.({select_draft} ? 0 : end, end);
-}}
 return document.activeElement === composer || composer.contains(document.activeElement);"#,
         composers = js_list(COMPOSER_SELECTORS)
     ))
@@ -485,7 +469,10 @@ pub fn element_spec(element: Element) -> ElementSpec {
             ],
         ),
         Element::CreateImagePill => spec(
-            &[Js(CREATE_IMAGE_PILL_FINDER)],
+            &[
+                Sel(CREATE_IMAGE_PILL_SELECTOR),
+                Js(CREATE_IMAGE_PILL_FINDER),
+            ],
             &[containing!("button", &["create image", "criar imagem"])],
         ),
         Element::FileInput => ElementSpec {
@@ -610,7 +597,7 @@ mod tests {
 
     #[test]
     fn scripts_embed_every_selector_as_json() {
-        let script = focus_composer_script(false);
+        let script = focus_composer_script();
         for selector in COMPOSER_SELECTORS {
             assert!(script.contains(&Value::from(*selector).to_string()));
         }
