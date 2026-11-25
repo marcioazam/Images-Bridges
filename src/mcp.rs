@@ -3,7 +3,7 @@
 
 use crate::{
     browser::{lock_profile, BrowserSession},
-    chatgpt::Generated,
+    chatgpt::{allowed_roots, validate_options, Generated, ImageOptions, RawOptions},
     config::{self, Config, Paths, MAX_IMAGE_BYTES},
     telemetry::{
         artifacts::with_call_suffix,
@@ -59,6 +59,39 @@ pub struct GenerateImageArgs {
         description = "Prazo total em segundos, incluindo a fila do perfil (30–480, padrão 300)"
     )]
     pub timeout_seconds: Option<u64>,
+    #[schemars(
+        description = "De 1 a 4 imagens de referência (caminhos absolutos em $HOME ou /tmp; PNG, JPEG ou WebP, até 20 MB cada)"
+    )]
+    pub reference_images: Option<Vec<String>>,
+    #[schemars(description = "Proporção: 1:1, 2:3, 3:2, 3:4, 4:3, 9:16, 16:9 ou 21:9")]
+    pub aspect_ratio: Option<String>,
+    #[schemars(description = "Pede fundo transparente (PNG com alfa)")]
+    pub transparent_background: Option<bool>,
+    #[schemars(
+        description = "Continua uma conversa existente: https://chatgpt.com/c/<id>; baixa só as imagens novas"
+    )]
+    pub conversation_url: Option<String>,
+    #[schemars(
+        description = "Pasta absoluta (em $HOME ou /tmp; criada se faltar) que também recebe uma cópia das imagens"
+    )]
+    pub output_dir: Option<String>,
+    #[schemars(
+        description = "Nome da cópia em output_dir, sem extensão, sem `/` nem `..` (até 100 caracteres)"
+    )]
+    pub filename: Option<String>,
+}
+
+impl GenerateImageArgs {
+    fn raw_options(&self) -> RawOptions {
+        RawOptions {
+            reference_images: self.reference_images.clone(),
+            aspect_ratio: self.aspect_ratio.clone(),
+            transparent_background: self.transparent_background,
+            conversation_url: self.conversation_url.clone(),
+            output_dir: self.output_dir.clone(),
+            filename: self.filename.clone(),
+        }
+    }
 }
 
 pub struct Bridge {
@@ -125,12 +158,15 @@ fn summary_text(generated: &Generated) -> String {
         .images
         .iter()
         .map(|image| {
-            let line = format!(
+            let mut line = format!(
                 "{} ({}, {} bytes)",
                 image.path.display(),
                 image.mime,
                 image.bytes_len
             );
+            if let Some(copy) = &image.output_path {
+                line.push_str(&format!(" [cópia: {}]", copy.display()));
+            }
             if image.bytes_len > MAX_IMAGE_BYTES {
                 format!("{line} — {OVERSIZE_WARNING}")
             } else {
@@ -171,6 +207,7 @@ impl Bridge {
     async fn run(
         &self,
         prompt: &str,
+        options: &ImageOptions,
         timeout: Duration,
         status: &Mutex<String>,
         steps: &StepRecorder,
@@ -189,7 +226,7 @@ impl Bridge {
         let mut session = BrowserSession::new(&self.config, &self.paths).with_steps(steps.clone());
         let artifacts = self.state_dir.as_deref().map(|dir| (call_id, dir));
         session
-            .generate(prompt, deadline, timeout, set_status, artifacts)
+            .generate(prompt, options, deadline, timeout, set_status, artifacts)
             .await
     }
 
@@ -203,9 +240,13 @@ impl Bridge {
         call_id: &str,
         steps: &StepRecorder,
     ) -> Result<Generated, FlowError> {
-        let (prompt, timeout) = steps
+        // Everything is checked before the lock and Chrome (SOTA-AC10).
+        let (prompt, timeout, options) = steps
             .time("validate", || {
-                config::validate_request(&args.prompt, args.timeout_seconds)
+                let (prompt, timeout) =
+                    config::validate_request(&args.prompt, args.timeout_seconds)?;
+                let options = validate_options(&args.raw_options(), &allowed_roots())?;
+                Ok::<_, String>((prompt, timeout, options))
             })
             .map_err(|message| FlowError::new(ErrorKind::Validation, message))?;
         let status = Arc::new(Mutex::new(String::new()));
@@ -220,7 +261,7 @@ impl Bridge {
             }
         };
         let finished = {
-            let work = self.run(&prompt, timeout, &status, steps, call_id);
+            let work = self.run(&prompt, &options, timeout, &status, steps, call_id);
             tokio::pin!(work);
             tokio::select! {
                 result = &mut work => Some(result),
@@ -353,6 +394,8 @@ mod tests {
             mime: "image/png",
             bytes_len,
             data: vec![0x89; bytes_len.min(16)],
+            dimensions: Some((32, 32)),
+            output_path: None,
         }
     }
 
@@ -364,6 +407,7 @@ mod tests {
                 image("1-2-1.png", 10),
                 image("1-2-2.png", MAX_IMAGE_BYTES + 1),
             ],
+            reasoning_effort: "high",
         };
         let text = summary_text(&generated);
         let lines: Vec<&str> = text.lines().collect();
@@ -374,10 +418,26 @@ mod tests {
     }
 
     #[test]
+    fn summary_marks_the_copy_in_output_dir() {
+        let mut copied = image("1-2-1.png", 10);
+        copied.output_path = Some(PathBuf::from("/tmp/dest/gato.png"));
+        let generated = Generated {
+            chat_url: "u".to_owned(),
+            images: vec![copied],
+            reasoning_effort: "unavailable",
+        };
+        assert_eq!(
+            summary_text(&generated).lines().next().unwrap(),
+            "/out/1-2-1.png (image/png, 10 bytes) [cópia: /tmp/dest/gato.png]"
+        );
+    }
+
+    #[test]
     fn only_small_images_become_image_blocks() {
         let generated = Generated {
             chat_url: "u".to_owned(),
             images: vec![image("a.png", 10), image("b.png", MAX_IMAGE_BYTES + 1)],
+            reasoning_effort: "high",
         };
         let result = success_result(&generated);
         assert_ne!(result.is_error, Some(true));
