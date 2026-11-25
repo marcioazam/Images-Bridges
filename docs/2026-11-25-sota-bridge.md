@@ -219,7 +219,7 @@ Donos por arquivo (sequência serializa sobreposições)
 - [x] 5. Cancelamento e SIGTERM limpos
 - [x] 6. Xvfb dedicado obrigatório
 - [x] 7. Mapa de elementos com fallback ARIA e teclado
-- [ ] 8. Mapear UI real e reproduzir o erro do composer
+- [x] 8. Mapear UI real e reproduzir o erro do composer
 - [ ] 9. Corrigir envio do composer (TDD)
 - [ ] 10. Opções do generate_image e esforço Alta
 - [ ] 11. structuredContent, bridge_status e report
@@ -232,12 +232,18 @@ Donos por arquivo (sequência serializa sobreposições)
 ## Ledger live (D4: máx. 10 gerações)
 | # | tarefa | prompt/caso | resultado |
 |---|---|---|---|
-| — | — | — | 0/10 usadas |
+| 1 | 8 | prompt deer 1.827 chars (sessão 18-41-07), timeout 480 | erro reproduzido: `composer_stuck` em 11,9 s, call_id `01a214d7-9237-7261-b7db-2c7af588623c` |
+| — | 8 | 2ª geração de repro não usada: causa observada com evidência | 1/10 usadas |
 
 ## Surpresas
+- 2026-11-25 (tarefa 8): o erro do composer não depende só do tamanho: a 1ª falha (raposa) tinha 207 chars; falhas com 207, 1.400, 1.827 e 515 chars; sucesso com 87.
+- 2026-11-25 (tarefa 8, probe sem envio): o controle de esforço é `button[aria-label="Select ChatGPT model"]` (texto = nível atual: Medium/High); abre `role=menu` "Select ChatGPT model" com o item "Power" focado (`keyshortcuts` ArrowLeft/ArrowRight) e um `span[role=slider]` (`aria-valuemin` 0, `aria-valuemax` 2, `aria-valuenow`); ArrowRight até `valuenow==valuemax` → rótulo "High"; Escape fecha e o botão mostra "High". Existe também no modo Create image. Evidência: /tmp/azam-map/reasoning2 (screenshots) e `docs/evidence/sota/reasoning-probe.txt`.
+- 2026-11-25 (tarefa 8, `map --create-image` no perfil real): composer, plus, create_image_pill, file_input (`input[type=file]`, oculto), chat_mode por css; new_chat só por aria ("New chat"); send com composer vazio só pela tecla (botão Send existe mas desabilitado); create_image_item não aparece porque a pílula já estava ativa; sem gallery/stop/user_turn numa home vazia.
 - 2026-11-25 (tarefa 3): o worker rodou `login` para verificar logs, o que abriu o Chrome do perfil real no desktop até o timeout de 900 s; foi encerrado pelo PID. Briefs seguintes proíbem `login`.
 
 ## Decisões
+- 2026-11-25 (tarefa 8): causa do erro do composer, observada no artefato `01a214d7…` (`docs/evidence/sota/live1-*`): (1) `composer_state_script` lê `innerText` do composer, que inclui o texto da pílula `Create image` (`span contenteditable=false`); `clear_composer` vê "rascunho", `focus_composer_script` faz `selectAllChildren` e Backspace/`insertText` apagam a pílula (screenshot sem pílula) — o modo imagem se perde em toda chamada; (2) o clique confiável no Send usa um ponto medido enquanto o composer cresce para várias linhas (Send em y≈357 vazio, y≈446 com o texto): o clique cai no texto, nada é enviado e o estado final é Send visível/habilitado com o texto intacto. Explica o padrão: 87 chars (1 linha) ok; 207/515/1.400/1.827 chars (várias linhas) falham. Hipóteses send_disabled e slowclear descartadas pelo estado `send.disabled=false`, `stop.visible=false`, URL sem `/c/`. A 2ª geração de repro não foi gasta.
+- 2026-11-25 (tarefa 8): console mostrou React #418 (hidratação) e Statsig; sem relação comprovada com o envio.
 - 2026-11-25 (tarefa 2): `browser/mod.rs` usa `chatgpt::selectors::PAGE_STATE_SCRIPT` (uso circular entre módulos do mesmo crate, válido em Rust); aceito para não mudar lógica no refactor.
 
 ## Resultados
