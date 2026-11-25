@@ -11,7 +11,7 @@ const CALL_WAIT: Duration = Duration::from_secs(120);
 #[test]
 #[ignore = "requer Chrome + Xvfb (DISPLAY)"]
 #[serial]
-fn composer_stuck_leaves_artifacts_and_an_error_line() {
+fn ignored_send_leaves_artifacts_and_an_error_line() {
     let home = tempfile::tempdir().unwrap();
     let url = fixture_url(start_fixture_server(), "mode=stuck");
     let (mut client, _) = McpClient::start(Some(home.path()), Some(&url));
@@ -22,7 +22,7 @@ fn composer_stuck_leaves_artifacts_and_an_error_line() {
     assert_eq!(lines.len(), 1, "{lines:#?}");
     let line = &lines[0];
     assert_eq!(line["outcome"], "error");
-    assert_eq!(line["error_kind"], "composer_stuck");
+    assert_eq!(line["error_kind"], "send_ignored");
     assert!(line["steps"]["send"].as_u64().is_some(), "{line}");
     let call_id = line["call_id"].as_str().unwrap();
 

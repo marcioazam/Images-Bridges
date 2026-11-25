@@ -76,7 +76,13 @@ pub fn classify(message: &str) -> ErrorKind {
     {
         ErrorKind::NoImage
     } else if starts("o ChatGPT não aceitou a mensagem") {
-        ErrorKind::ComposerStuck
+        if message.contains("nunca habilitou") {
+            ErrorKind::SendDisabled
+        } else if message.contains("ignorou o clique") {
+            ErrorKind::SendIgnored
+        } else {
+            ErrorKind::ComposerStuck
+        }
     } else if starts("falha ao baixar a imagem")
         || (starts("a imagem ") && message.contains("não é PNG"))
     {
@@ -158,6 +164,14 @@ mod tests {
             (
                 "o ChatGPT não aceitou a mensagem: o composer ainda contém o texto",
                 ErrorKind::ComposerStuck,
+            ),
+            (
+                "o ChatGPT não aceitou a mensagem: o botão Enviar nunca habilitou",
+                ErrorKind::SendDisabled,
+            ),
+            (
+                "o ChatGPT não aceitou a mensagem: o botão Enviar estava habilitado, mas ignorou o clique e o Enter",
+                ErrorKind::SendIgnored,
             ),
             ("seletor `plus` não encontrado", ErrorKind::ElementNotFound),
             ("falha ao baixar a imagem 1: x", ErrorKind::DownloadInvalid),

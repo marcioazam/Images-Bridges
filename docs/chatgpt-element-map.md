@@ -50,3 +50,7 @@ Abre o Chrome no display dedicado (AC3) com o perfil logado (pega o lock; não r
 `probe --dump <dir> [--click-plus]` continua aceito com os flags e a saída antigos.
 
 Testes com a fixture (`DISPLAY=:94 cargo test --test map_cli -- --ignored`): `mode=nocss` tira `aria-label` de Send e `+` (ficam só com `aria-labelledby`), e uma geração conclui com `strategies.send == "aria"` e `strategies.plus == "aria"`.
+
+## Pílula `Create image` (tarefa 9)
+
+A pílula é um `span contenteditable=false` DENTRO do composer. Nunca entra no texto do composer (`composer_state_script` a oculta ao ler `innerText`), o foco deixa o cursor colapsado no fim e limpar rascunho seleciona só o conteúdo editável depois dela; se ela some ao digitar, o envio aborta com `internal`. O Send se move enquanto o composer cresce: o clique espera o ponto estável e confirma com `elementFromPoint`.

@@ -198,7 +198,7 @@ impl BrowserSession {
         Ok(located)
     }
 
-    async fn activate(&self, located: &Located) -> Result<(), String> {
+    pub(super) async fn activate(&self, located: &Located) -> Result<(), String> {
         let cdp = self.cdp()?;
         if let Some((x, y)) = located.point {
             return cdp.click_at(x, y).await;

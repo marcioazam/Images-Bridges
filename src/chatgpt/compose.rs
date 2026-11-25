@@ -10,7 +10,16 @@ use std::time::Duration;
 use tokio::time::{sleep, Instant};
 
 const CLEAR_ATTEMPTS: u32 = 3;
-const SEND_CONFIRM_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long the Send button gets to become enabled before the click.
+const SEND_ENABLE_WAIT: Duration = Duration::from_secs(5);
+/// The composer grows while typing and moves Send; the click waits for two equal readings.
+const SEND_STABLE_GAP: Duration = Duration::from_millis(150);
+const SEND_STABLE_WAIT: Duration = Duration::from_secs(3);
+/// Without any sign of a send this long after the click, Enter is pressed (once).
+const ENTER_AFTER: Duration = Duration::from_millis(2500);
+/// Total time, from the click, to see the message accepted.
+const SEND_CONFIRM_TOTAL: Duration = Duration::from_secs(20);
+const SEND_POLL: Duration = Duration::from_millis(250);
 const TYPE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(3);
 const EDGE_CHARS: usize = 80;
 
@@ -18,6 +27,33 @@ const EDGE_CHARS: usize = 80;
 pub(super) struct ComposerState {
     present: bool,
     pub(super) text: String,
+    /// The composer holds a non-editable node (the `Create image` pill).
+    #[serde(default)]
+    pub(super) pill: bool,
+}
+
+/// Raw page reading behind the send confirmation (see `submit_signals_script`).
+#[derive(Debug, Deserialize)]
+struct SubmitReading {
+    url: String,
+    composer_text: String,
+    stop_visible: bool,
+    user_turns: u64,
+    send_visible: bool,
+    send_disabled: bool,
+}
+
+impl SubmitReading {
+    fn signals(&self, before: &SubmitReading) -> Signals {
+        Signals {
+            composer_empty: self.composer_text.trim().is_empty(),
+            url_has_c: self.url.contains("/c/") && self.url != before.url,
+            stop_visible: self.stop_visible,
+            user_turn_grew: self.user_turns > before.user_turns,
+            send_disabled: self.send_disabled,
+            send_visible: self.send_visible,
+        }
+    }
 }
 
 fn normalized(text: &str) -> String {
@@ -58,8 +94,19 @@ pub(super) struct Signals {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Confirmed;
 
-pub(super) fn classify_submit(_signals: &Signals) -> Result<Confirmed, ErrorKind> {
-    todo!("red commit")
+/// Any of the first four signals proves the message left the composer (the composer itself
+/// may clear late); otherwise the Send/composer state names the failure.
+pub(super) fn classify_submit(signals: &Signals) -> Result<Confirmed, ErrorKind> {
+    if signals.composer_empty || signals.url_has_c || signals.stop_visible || signals.user_turn_grew
+    {
+        Ok(Confirmed)
+    } else if signals.send_disabled {
+        Err(ErrorKind::SendDisabled)
+    } else if signals.send_visible {
+        Err(ErrorKind::SendIgnored)
+    } else {
+        Err(ErrorKind::ComposerStuck)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -70,8 +117,35 @@ pub(super) enum Next {
     Fail(ErrorKind),
 }
 
-pub(super) fn next_action(_elapsed: Duration, _signals: &Signals, _enter_sent: bool) -> Next {
-    todo!("red commit")
+/// Decision of one confirmation tick, `elapsed` counted from the click. Enter only while no
+/// sign of a send exists and never twice: once any signal showed, the answer is `Confirmed`,
+/// so a message is never sent again (SOTA-AC2).
+pub(super) fn next_action(elapsed: Duration, signals: &Signals, enter_sent: bool) -> Next {
+    let Err(kind) = classify_submit(signals) else {
+        return Next::Confirmed;
+    };
+    if elapsed >= SEND_CONFIRM_TOTAL {
+        Next::Fail(kind)
+    } else if !enter_sent && elapsed >= ENTER_AFTER && !signals.send_disabled {
+        Next::PressEnter
+    } else {
+        Next::Wait
+    }
+}
+
+fn send_error(kind: ErrorKind) -> FlowError {
+    let detail = match kind {
+        ErrorKind::SendDisabled => "o botão Enviar nunca habilitou",
+        ErrorKind::SendIgnored => {
+            "o botão Enviar estava habilitado, mas ignorou o clique e o Enter"
+        }
+        _ => "o composer ainda contém o texto",
+    };
+    FlowError::new(kind, format!("o ChatGPT não aceitou a mensagem: {detail}"))
+}
+
+fn same_point(a: (f64, f64), b: (f64, f64)) -> bool {
+    (a.0 - b.0).abs() < 0.5 && (a.1 - b.1).abs() < 0.5
 }
 
 impl BrowserSession {
@@ -107,8 +181,18 @@ impl BrowserSession {
     /// Focuses the composer in the page; when its css selectors miss, clicks the one found
     /// through the accessibility tree.
     pub(super) async fn focus_composer(&self) -> Result<(), String> {
+        self.focus_composer_with(false).await
+    }
+
+    /// `select_draft` selects the editable content after the pill instead of collapsing the
+    /// caret at the end.
+    async fn focus_composer_with(&self, select_draft: bool) -> Result<(), String> {
         let cdp = self.cdp()?;
-        if cdp.evaluate(&selectors::focus_composer_script()).await? == Value::Bool(true) {
+        if cdp
+            .evaluate(&selectors::focus_composer_script(select_draft))
+            .await?
+            == Value::Bool(true)
+        {
             return Ok(());
         }
         match self.try_locate(Element::Composer, false).await? {
@@ -128,7 +212,7 @@ impl BrowserSession {
             if self.composer_state().await?.text.trim().is_empty() {
                 return Ok(());
             }
-            self.focus_composer().await?;
+            self.focus_composer_with(true).await?;
             self.press_backspace().await?;
             sleep(Duration::from_millis(200)).await;
         }
@@ -139,8 +223,11 @@ impl BrowserSession {
     }
 
     /// Types `text` and checks the composer holds exactly it (the spike once saw it doubled);
-    /// on a mismatch the composer is cleared and typing retried, up to `CLEAR_ATTEMPTS`.
-    async fn type_prompt(&self, text: &str) -> Result<(), String> {
+    /// on a mismatch the composer is cleared and typing retried, up to `CLEAR_ATTEMPTS`. A
+    /// `Create image` pill present before typing must still be there after: without it the
+    /// message would go out in text mode.
+    async fn type_prompt(&self, text: &str) -> Result<(), FlowError> {
+        let pill_before = self.composer_state().await?.pill;
         for _ in 0..CLEAR_ATTEMPTS {
             self.clear_composer().await?;
             self.focus_composer().await?;
@@ -150,6 +237,12 @@ impl BrowserSession {
             let landed = Instant::now() + TYPE_CONFIRM_TIMEOUT;
             loop {
                 let state = self.composer_state().await?;
+                if state.present && pill_before && !state.pill {
+                    return Err(FlowError::new(
+                        ErrorKind::Internal,
+                        "a pílula Create image foi removida do composer; a mensagem não foi enviada sem o modo imagem",
+                    ));
+                }
                 if state.present && composer_holds(&state.text, text) {
                     return Ok(());
                 }
@@ -160,31 +253,131 @@ impl BrowserSession {
             }
         }
         let _ = self.clear_composer().await;
-        Err("o texto no composer do ChatGPT não confere com o prompt digitado".to_owned())
+        Err(
+            "o texto no composer do ChatGPT não confere com o prompt digitado"
+                .to_owned()
+                .into(),
+        )
     }
 
-    /// Types the prompt, sends it with a trusted click and waits for the composer to empty.
-    /// Steps: type, send.
+    /// Types the prompt, sends it (trusted click on a settled Send, Enter as fallback) and
+    /// waits for a sign that it was accepted. Steps: type, send.
     pub async fn submit(&self, text: &str) -> Result<(), FlowError> {
         let steps = self.steps.clone();
         steps.run("type", self.type_prompt(text)).await?;
         steps.run("send", self.click_send_and_confirm()).await
     }
 
-    async fn click_send_and_confirm(&self) -> Result<(), FlowError> {
-        self.click_element(Element::Send, SEND_CONFIRM_TIMEOUT)
-            .await?;
-        let sent = Instant::now() + SEND_CONFIRM_TIMEOUT;
-        while Instant::now() < sent {
-            if self.composer_state().await?.text.trim().is_empty() {
-                return Ok(());
+    async fn submit_reading(&self) -> Result<SubmitReading, String> {
+        serde_json::from_value(
+            self.cdp()?
+                .evaluate(&selectors::submit_signals_script())
+                .await?,
+        )
+        .map_err(|error| format!("Could not read the send state: {error}"))
+    }
+
+    async fn send_point(&self) -> Result<Option<(f64, f64)>, String> {
+        Ok(self
+            .try_locate(Element::Send, false)
+            .await?
+            .and_then(|located| located.point))
+    }
+
+    /// Waits (≤5 s) for an enabled Send. `Ok(None)`: no click point exists, but the keyboard
+    /// fallback already fired (Enter).
+    async fn wait_send_enabled(&self) -> Result<Option<(f64, f64)>, FlowError> {
+        let started = Instant::now();
+        loop {
+            if let Some(point) = self.send_point().await? {
+                return Ok(Some(point));
             }
-            sleep(Duration::from_millis(250)).await;
+            if started.elapsed() >= SEND_ENABLE_WAIT {
+                break;
+            }
+            sleep(Duration::from_millis(200)).await;
         }
-        Err(FlowError::new(
-            ErrorKind::ComposerStuck,
-            "o ChatGPT não aceitou a mensagem: o composer ainda contém o texto",
-        ))
+        let reading = self.submit_reading().await?;
+        if reading.send_visible && reading.send_disabled {
+            return Err(send_error(ErrorKind::SendDisabled));
+        }
+        let located = self
+            .locate_within(Element::Send, Duration::from_secs(3))
+            .await?;
+        match located.point {
+            Some(point) => Ok(Some(point)),
+            None => {
+                self.activate(&located).await?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Two equal readings of the Send point 150 ms apart (≤3 s), and the topmost element there
+    /// must be inside the Send button; `None` when no such point shows up.
+    async fn settled_send_point(&self, first: (f64, f64)) -> Result<Option<(f64, f64)>, String> {
+        let deadline = Instant::now() + SEND_STABLE_WAIT;
+        let mut previous = first;
+        loop {
+            sleep(SEND_STABLE_GAP).await;
+            if let Some(current) = self.send_point().await? {
+                if same_point(current, previous)
+                    && self
+                        .cdp()?
+                        .evaluate(&selectors::send_hit_script(current.0, current.1))
+                        .await?
+                        == Value::Bool(true)
+                {
+                    return Ok(Some(current));
+                }
+                previous = current;
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+        }
+    }
+
+    async fn press_enter(&self) -> Result<(), String> {
+        self.focus_composer().await?;
+        let cdp = self.cdp()?;
+        for kind in ["keyDown", "keyUp"] {
+            let mut params = json!({
+                "type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13
+            });
+            if kind == "keyDown" {
+                params["text"] = Value::from("\r");
+            }
+            cdp.call("Input.dispatchKeyEvent", params).await?;
+        }
+        Ok(())
+    }
+
+    async fn click_send_and_confirm(&self) -> Result<(), FlowError> {
+        let before = self.submit_reading().await?;
+        let mut enter_sent = false;
+        match self.wait_send_enabled().await? {
+            Some(first) => {
+                if let Some((x, y)) = self.settled_send_point(first).await? {
+                    self.cdp()?.click_at(x, y).await?;
+                }
+            }
+            None => enter_sent = true,
+        }
+        let clicked = Instant::now();
+        loop {
+            let signals = self.submit_reading().await?.signals(&before);
+            match next_action(clicked.elapsed(), &signals, enter_sent) {
+                Next::Confirmed => return Ok(()),
+                Next::Fail(kind) => return Err(send_error(kind)),
+                Next::PressEnter => {
+                    self.press_enter().await?;
+                    enter_sent = true;
+                }
+                Next::Wait => {}
+            }
+            sleep(SEND_POLL).await;
+        }
     }
 }
 

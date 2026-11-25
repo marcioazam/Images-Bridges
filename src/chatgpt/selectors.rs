@@ -73,28 +73,94 @@ const REASONING_HIGH_FINDER: &str = "[...document.querySelectorAll('[role=menuit
 
 const LOGIN_FINDER: &str = "[...document.querySelectorAll('a,button')].find((element) => visible(element) && /^\\s*(log\\s*in|sign\\s*in|entrar)\\s*$/i.test((element.innerText || '').trim())) || null";
 
-pub fn focus_composer_script() -> String {
+/// Focuses the composer. The caret goes COLLAPSED to the end of the editable content (never
+/// "select all": that would also take the non-editable `Create image` pill). With
+/// `select_draft` the selection covers only the editable content after the last pill, so a
+/// Backspace clears a stale draft and leaves the pill alone.
+pub fn focus_composer_script(select_draft: bool) -> String {
     script(format!(
         r#"const composer = firstVisible({composers});
 if (!composer) return false;
 composer.focus();
 if (composer.isContentEditable) {{
-  window.getSelection().selectAllChildren(composer);
+  const range = document.createRange();
+  range.selectNodeContents(composer);
+  if ({select_draft}) {{
+    const pills = composer.querySelectorAll('[contenteditable="false"]');
+    if (pills.length) range.setStartAfter(pills[pills.length - 1]);
+  }} else {{
+    range.collapse(false);
+  }}
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
 }} else {{
-  composer.select?.();
+  const end = composer.value.length;
+  composer.setSelectionRange?.({select_draft} ? 0 : end, end);
 }}
 return document.activeElement === composer || composer.contains(document.activeElement);"#,
         composers = js_list(COMPOSER_SELECTORS)
     ))
 }
 
+/// `{present, text, pill}`: `text` leaves out non-editable nodes (the `Create image` pill is
+/// not a draft), `pill` says whether the composer holds one.
 pub fn composer_state_script() -> String {
-    script(format!(
+    script(composer_state_body())
+}
+
+fn composer_state_body() -> String {
+    format!(
         r#"const active = document.activeElement;
 const composer = firstVisible({composers}) || (active && (active.isContentEditable || active.tagName === 'TEXTAREA') ? active : null);
-const text = composer ? String(composer.value ?? composer.innerText ?? '') : '';
-return {{ present: Boolean(composer), text }};"#,
+if (!composer) return {{ present: false, text: '', pill: false }};
+if (composer.value !== undefined) return {{ present: true, text: String(composer.value), pill: false }};
+const pills = [...composer.querySelectorAll('[contenteditable="false"]')];
+const shown = pills.map((pill) => pill.style.display);
+pills.forEach((pill) => {{ pill.style.display = 'none'; }});
+let text = '';
+try {{ text = String(composer.innerText ?? ''); }} finally {{
+  pills.forEach((pill, index) => {{ pill.style.display = shown[index]; }});
+}}
+return {{ present: true, text, pill: pills.length > 0 }};"#,
         composers = js_list(COMPOSER_SELECTORS)
+    )
+}
+
+/// `{url, composer_text, stop_visible, user_turns, send_visible, send_disabled}` for the
+/// send confirmation (the pill is left out of `composer_text`).
+pub fn submit_signals_script() -> String {
+    script(format!(
+        r#"const state = (() => {{ {state} }})();
+const sends = all({sends}).filter((element) => {{
+  const style = getComputedStyle(element);
+  const rect = element.getBoundingClientRect();
+  return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+}});
+return {{
+  url: location.href,
+  composer_text: state.text,
+  stop_visible: all({stops}).some(visible),
+  user_turns: document.querySelectorAll('[data-message-author-role="user"]').length,
+  send_visible: sends.length > 0,
+  send_disabled: sends.length > 0 && sends.every((element) => element.disabled)
+}};"#,
+        state = composer_state_body(),
+        sends = js_list(SEND_SELECTORS),
+        stops = js_list(STOP_SELECTORS)
+    ))
+}
+
+/// True when the topmost element at the point sits inside a Send button.
+pub fn send_hit_script(x: f64, y: f64) -> String {
+    script(format!(
+        r#"const button = document.elementFromPoint({x}, {y})?.closest('button');
+if (!button || button.disabled) return false;
+if ({sends}.some((selector) => {{ try {{ return button.matches(selector); }} catch (error) {{ return false; }} }})) return true;
+const labelled = (button.getAttribute('aria-labelledby') || '').split(' ').map((id) => document.getElementById(id)?.textContent || '').join(' ');
+const name = (button.getAttribute('aria-label') || labelled || button.innerText || '').trim();
+return /^(send|enviar)/i.test(name);"#,
+        sends = js_list(SEND_SELECTORS)
     ))
 }
 
@@ -544,7 +610,7 @@ mod tests {
 
     #[test]
     fn scripts_embed_every_selector_as_json() {
-        let script = focus_composer_script();
+        let script = focus_composer_script(false);
         for selector in COMPOSER_SELECTORS {
             assert!(script.contains(&Value::from(*selector).to_string()));
         }
