@@ -21,6 +21,8 @@ pub struct StepRecorder(
     Arc<Mutex<BTreeMap<String, u64>>>,
     /// Element → strategy (`css`, `aria`, `key`) that found it in this call.
     Arc<Mutex<BTreeMap<String, String>>>,
+    /// `reasoning_effort` of the call (`high` | `unavailable`), set by the `reasoning` step.
+    Arc<Mutex<Option<String>>>,
 );
 
 /// Records the elapsed time on drop, so a step cut short by a deadline or a cancel is timed.
@@ -58,6 +60,16 @@ impl StepRecorder {
                 .as_deref()
                 != Some(strategy)
         })
+    }
+
+    pub fn set_reasoning(&self, effort: &str) {
+        if let Ok(mut slot) = self.2.lock() {
+            *slot = Some(effort.to_owned());
+        }
+    }
+
+    pub fn reasoning(&self) -> Option<String> {
+        self.2.lock().ok().and_then(|slot| slot.clone())
     }
 
     pub fn strategies(&self) -> BTreeMap<String, String> {
@@ -232,7 +244,7 @@ impl CallGuard {
             duration_ms: elapsed_ms(self.started),
             steps: self.steps.snapshot(),
             strategies: self.steps.strategies(),
-            reasoning_effort: None,
+            reasoning_effort: self.steps.reasoning(),
             prompt_sha256: sha,
             prompt_len: len,
             prompt_head: head,

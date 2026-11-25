@@ -1,6 +1,6 @@
 use super::{
     locate::Located,
-    selectors::{self, Element},
+    selectors::{self, Element, Strategy},
 };
 use crate::browser::BrowserSession;
 use crate::telemetry::error::{ErrorKind, FlowError};
@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::time::{sleep, Instant};
+use tracing::warn;
 
 const CLEAR_ATTEMPTS: u32 = 3;
 const CTRL: u32 = 2;
@@ -23,6 +24,11 @@ const SEND_CONFIRM_TOTAL: Duration = Duration::from_secs(20);
 const SEND_POLL: Duration = Duration::from_millis(250);
 const TYPE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(3);
 const EDGE_CHARS: usize = 80;
+/// ArrowRight presses the effort slider gets (it has 3 levels on the real UI).
+const MAX_SLIDER_PRESSES: u32 = 4;
+const MENU_WAIT: Duration = Duration::from_secs(3);
+const LABEL_WAIT: Duration = Duration::from_secs(2);
+const REASONING_POLL: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Deserialize)]
 pub(super) struct ComposerState {
@@ -385,9 +391,147 @@ impl BrowserSession {
     }
 }
 
+/// `reasoning_effort` of a call (SOTA-AC18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reasoning {
+    High,
+    /// No control, or it did not reach High: the prompt goes out anyway.
+    Unavailable,
+}
+
+impl Reasoning {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+/// The button text that means the effort is already at its top level.
+pub(super) fn is_high_label(label: &str) -> bool {
+    let label = label.trim();
+    label.eq_ignore_ascii_case("high") || label.eq_ignore_ascii_case("alta")
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+struct Slider {
+    now: f64,
+    max: f64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SliderStep {
+    /// `aria-valuenow == aria-valuemax`: High.
+    AtMax,
+    PressRight,
+    GiveUp,
+}
+
+pub(super) fn slider_step(now: f64, max: f64, presses: u32) -> SliderStep {
+    if now >= max {
+        SliderStep::AtMax
+    } else if presses >= MAX_SLIDER_PRESSES {
+        SliderStep::GiveUp
+    } else {
+        SliderStep::PressRight
+    }
+}
+
+impl BrowserSession {
+    /// Step `reasoning`: puts "Esforço de raciocínio" on High (recipe confirmed on the real UI):
+    /// click the model button, the menu opens with "Power" focused, ArrowRight until the
+    /// slider's `aria-valuenow == aria-valuemax`, Escape, confirm the button text. Already
+    /// High → no click. Never fails the call: a missing or stuck control is `unavailable`.
+    pub(super) async fn ensure_reasoning(&self) -> Result<Reasoning, FlowError> {
+        match self.set_reasoning_high().await {
+            Ok(effort) => Ok(effort),
+            Err(error) => {
+                warn!(%error, "reasoning effort not set; sending anyway");
+                let _ = self.press_key("Escape", "Escape", 27, 0).await;
+                Ok(Reasoning::Unavailable)
+            }
+        }
+    }
+
+    async fn reasoning_label(&self) -> Result<Option<String>, String> {
+        let label = self.evaluate(&selectors::reasoning_label_script()).await?;
+        Ok(label.as_str().map(str::to_owned))
+    }
+
+    async fn reasoning_slider(&self) -> Result<Option<Slider>, String> {
+        let value = self.evaluate(&selectors::reasoning_slider_script()).await?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        serde_json::from_value(value)
+            .map(Some)
+            .map_err(|error| error.to_string())
+    }
+
+    async fn set_reasoning_high(&self) -> Result<Reasoning, String> {
+        let Some(control) = self.try_locate(Element::ReasoningControl, false).await? else {
+            warn!("reasoning control not found; reasoning_effort=unavailable");
+            return Ok(Reasoning::Unavailable);
+        };
+        if self
+            .reasoning_label()
+            .await?
+            .as_deref()
+            .is_some_and(is_high_label)
+        {
+            return Ok(Reasoning::High);
+        }
+        let (x, y) = control
+            .point
+            .ok_or("o controle de esforço não tem ponto de clique")?;
+        self.cdp()?.click_at(x, y).await?;
+        let menu_deadline = Instant::now() + MENU_WAIT;
+        let mut slider = loop {
+            if let Some(slider) = self.reasoning_slider().await? {
+                break slider;
+            }
+            if Instant::now() >= menu_deadline {
+                let _ = self.press_key("Escape", "Escape", 27, 0).await;
+                warn!("reasoning menu has no slider; reasoning_effort=unavailable");
+                return Ok(Reasoning::Unavailable);
+            }
+            sleep(REASONING_POLL).await;
+        };
+        self.note_strategy(Element::ReasoningHighOption, Strategy::Css);
+        let mut presses = 0;
+        while slider_step(slider.now, slider.max, presses) == SliderStep::PressRight {
+            self.press_key("ArrowRight", "ArrowRight", 39, 0).await?;
+            presses += 1;
+            sleep(REASONING_POLL).await;
+            slider = self.reasoning_slider().await?.unwrap_or(slider);
+        }
+        self.press_key("Escape", "Escape", 27, 0).await?;
+        let label_deadline = Instant::now() + LABEL_WAIT;
+        loop {
+            if self
+                .reasoning_label()
+                .await?
+                .as_deref()
+                .is_some_and(is_high_label)
+            {
+                return Ok(Reasoning::High);
+            }
+            if Instant::now() >= label_deadline {
+                warn!("the reasoning button did not show High; reasoning_effort=unavailable");
+                return Ok(Reasoning::Unavailable);
+            }
+            sleep(REASONING_POLL).await;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{classify_submit, composer_holds, next_action, Confirmed, Next, Signals};
+    use super::{
+        classify_submit, composer_holds, is_high_label, next_action, slider_step, Confirmed, Next,
+        Reasoning, Signals, SliderStep,
+    };
     use crate::telemetry::error::ErrorKind;
     use std::time::Duration;
 
@@ -503,5 +647,30 @@ mod tests {
         assert!(composer_holds(&long, &long));
         assert!(!composer_holds(&format!("oi {long}"), &long));
         assert!(!composer_holds(&format!("{long} rascunho"), &long));
+    }
+
+    #[test]
+    fn effort_labels_that_count_as_high() {
+        for label in ["High", "high", "HIGH", "Alta", " alta\n"] {
+            assert!(is_high_label(label), "{label:?}");
+        }
+        for label in ["Medium", "Low", "Higher", "Alta+", "", "Médio"] {
+            assert!(!is_high_label(label), "{label:?}");
+        }
+    }
+
+    #[test]
+    fn slider_goes_right_until_the_max_and_gives_up_after_four_presses() {
+        assert_eq!(slider_step(2.0, 2.0, 0), SliderStep::AtMax);
+        assert_eq!(slider_step(1.0, 2.0, 0), SliderStep::PressRight);
+        assert_eq!(slider_step(0.0, 4.0, 3), SliderStep::PressRight);
+        assert_eq!(slider_step(0.0, 4.0, 4), SliderStep::GiveUp);
+        assert_eq!(slider_step(4.0, 4.0, 4), SliderStep::AtMax);
+    }
+
+    #[test]
+    fn reasoning_effort_values_are_the_logged_strings() {
+        assert_eq!(Reasoning::High.as_str(), "high");
+        assert_eq!(Reasoning::Unavailable.as_str(), "unavailable");
     }
 }

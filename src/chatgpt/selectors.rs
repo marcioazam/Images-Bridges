@@ -13,6 +13,8 @@ pub const COMPOSER_SELECTORS: &[&str] = &[
 
 /// The real pill (`contenteditable=false` inside the composer's `<p>`), confirmed 2026-11-25.
 pub const CREATE_IMAGE_PILL_SELECTOR: &str = r#"[data-system-hint-type="picture_v2"]"#;
+pub const REASONING_CONTROL_SELECTOR: &str = r#"button[aria-label="Select ChatGPT model"]"#;
+pub const REASONING_SLIDER_SELECTOR: &str = r#"[role="menu"] span[role="slider"]"#;
 pub const PLUS_SELECTOR: &str = r#"button[aria-label="Add files and more"]"#;
 pub const GALLERY_IMAGE_SELECTOR: &str = r#"[data-testid="generated-image-gallery"] img"#;
 /// The gallery of trending templates also holds `<img>`; those never are results.
@@ -149,31 +151,97 @@ return /^(send|enviar)/i.test(name);"#,
 }
 
 /// `{url, generating, image_count}`; the end signal is no visible Stop button.
-pub fn poll_script() -> String {
+pub fn poll_script(exclude: &[String]) -> String {
     script(format!(
         r#"{images}
 return {{ url: location.href, generating: all({stops}).some(visible), image_count: generated().length }};"#,
-        images = generated_images_fn(),
+        images = generated_images_fn(exclude),
         stops = js_list(STOP_SELECTORS)
     ))
 }
 
-/// Distinct `src` of the generated gallery images that finished loading.
-pub fn generated_images_script() -> String {
-    script(format!("{}\nreturn generated();", generated_images_fn()))
+/// Distinct `src` of the generated gallery images that finished loading, minus `exclude`
+/// (the images an existing conversation already had before the send).
+pub fn generated_images_script(exclude: &[String]) -> String {
+    script(format!(
+        "{}\nreturn generated();",
+        generated_images_fn(exclude)
+    ))
 }
 
-fn generated_images_fn() -> String {
+fn generated_images_fn(exclude: &[String]) -> String {
     format!(
-        r#"const generated = () => {{
+        r#"const excluded = new Set({exclude});
+const generated = () => {{
   const seen = new Set();
   return [...document.querySelectorAll({selector})]
-    .filter((image) => image.naturalWidth > 0 && image.src && !image.src.includes({host}))
+    .filter((image) => image.naturalWidth > 0 && image.src && !excluded.has(image.src) && !image.src.includes({host}))
     .map((image) => image.src)
     .filter((src) => !seen.has(src) && seen.add(src));
 }};"#,
+        exclude = Value::from(exclude.to_vec()),
         selector = Value::from(GALLERY_IMAGE_SELECTOR),
         host = Value::from(TEMPLATE_IMAGE_HOST)
+    )
+}
+
+/// Text of the reasoning button (the current level), or null when no css selector matches.
+pub fn reasoning_label_script() -> String {
+    let selectors: Vec<&str> = element_spec(Element::ReasoningControl)
+        .css
+        .iter()
+        .filter_map(|css| match css {
+            Css::Sel(selector) => Some(*selector),
+            Css::Js(_) => None,
+        })
+        .collect();
+    script(format!(
+        "const button = firstVisible({});\nreturn button ? (button.innerText || '').trim() : null;",
+        js_list(&selectors)
+    ))
+}
+
+/// `{now, max}` of the slider inside the open reasoning menu, or null while it is closed.
+pub fn reasoning_slider_script() -> String {
+    script(format!(
+        r#"const slider = firstVisible([{slider}]);
+if (!slider) return null;
+const now = Number(slider.getAttribute('aria-valuenow'));
+const max = Number(slider.getAttribute('aria-valuemax'));
+return Number.isFinite(now) && Number.isFinite(max) ? {{ now, max }} : null;"#,
+        slider = Value::from(REASONING_SLIDER_SELECTOR)
+    ))
+}
+
+/// The `input[type=file]` to hand files to (hidden): the one accepting images, else the first.
+pub const FILE_INPUT_FINDER: &str = "(() => { const inputs = [...document.querySelectorAll('input[type=\"file\"]')]; return inputs.find((input) => /image/i.test(input.accept || '')) || inputs[0] || null; })()";
+
+/// `{previews, busy}` of the composer form: the attachment previews seen by each candidate
+/// (testid, blob images, "Remove file" buttons; the smallest non-zero count wins, so a nested
+/// match cannot fake a preview) and whether a spinner is showing.
+pub fn attach_state_script() -> String {
+    script(
+        r#"const composer = firstVisible(['[contenteditable="true"][role="textbox"]', '#prompt-textarea', 'textarea']);
+const scope = (composer && composer.closest('form')) || document.body;
+const counts = [
+  scope.querySelectorAll('[data-testid*="attachment"], [data-testid*="file-thumbnail"]').length,
+  scope.querySelectorAll('img[src^="blob:"]').length,
+  scope.querySelectorAll('button[aria-label*="Remove file" i], button[aria-label*="Remover arquivo" i]').length
+].filter((count) => count > 0);
+const busy = [...scope.querySelectorAll('[role="progressbar"], [aria-busy="true"]')].some(visible);
+return { previews: counts.length ? Math.min(...counts) : 0, busy };"#
+            .to_owned(),
+    )
+}
+
+/// Every `src` in the gallery, loaded or not: the set an existing conversation already had.
+pub const GALLERY_SOURCES_SCRIPT: &str = r#"[...new Set([...document.querySelectorAll('[data-testid="generated-image-gallery"] img')].map((image) => image.src).filter(Boolean))]"#;
+
+/// `{turns, images}`: what an existing conversation shows; two equal readings mean it hydrated.
+pub fn conversation_signature_script() -> String {
+    script(
+        r#"return { turns: document.querySelectorAll('[data-message-author-role]').length, images: document.querySelectorAll('[data-testid="generated-image-gallery"] img').length };"#
+            .to_owned(),
     )
 }
 
@@ -498,28 +566,28 @@ pub fn element_spec(element: Element) -> ElementSpec {
                 &["attachment", "uploaded", "anexo", "imagem enviada"],
             )],
         ),
+        // Confirmed on the real UI (2026-11-25): the button's text is the current level; its
+        // menu holds the "Power" item and a `span[role=slider]` (docs/chatgpt-element-map.md).
         Element::ReasoningControl => spec(
             &[
+                Sel(REASONING_CONTROL_SELECTOR),
                 Sel(r#"button[aria-label*="reasoning" i]"#),
                 Sel(r#"button[aria-label*="raciocínio" i]"#),
-                Sel(r#"[data-testid*="reasoning"]"#),
             ],
-            &[containing!(
-                "button",
-                &[
-                    "reasoning",
-                    "esforço de raciocínio",
-                    "raciocínio",
-                    "thinking"
-                ],
-            )],
-        ),
-        Element::ReasoningHighOption => spec(
-            &[Js(REASONING_HIGH_FINDER)],
             &[
+                exact!("button", &["Select ChatGPT model"]),
+                containing!(
+                    "button",
+                    &["reasoning", "esforço de raciocínio", "raciocínio"]
+                ),
+            ],
+        ),
+        // High = the slider at its maximum; the menu only exists while it is open.
+        Element::ReasoningHighOption => spec(
+            &[Sel(REASONING_SLIDER_SELECTOR), Js(REASONING_HIGH_FINDER)],
+            &[
+                containing!("slider", &[""]),
                 exact!("menuitemradio", &["High", "Alta"]),
-                exact!("option", &["High", "Alta"]),
-                exact!("menuitem", &["High", "Alta"]),
             ],
         ),
         Element::ChatMode => spec(&[Js(CHAT_MODE_FINDER)], &[exact!("button", &["Chat"])]),
@@ -607,7 +675,7 @@ mod tests {
         }
         let plus = locate_css_script(&element_spec(Element::Plus));
         assert!(plus.contains("Add files and more") && plus.contains("scrollIntoView"));
-        let poll = poll_script();
+        let poll = poll_script(&[]);
         assert!(poll.contains(r#"button[aria-label=\"Stop\"]"#));
         assert!(poll.contains("generated-image-gallery"));
         assert!(poll.contains("persistent.oaistatic.com"));
