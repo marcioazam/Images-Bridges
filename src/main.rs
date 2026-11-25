@@ -1,4 +1,5 @@
 mod browser;
+mod chatgpt;
 mod config;
 mod mcp;
 mod probe;

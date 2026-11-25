@@ -2,7 +2,8 @@
 //! prompt → send → wait → download. Pure decisions (end of generation, refusal text) are
 //! separated from the CDP steps so they can be unit-tested.
 
-use super::{download::SavedImage, selectors, BrowserSession, Generated, LOGIN_REQUIRED};
+use super::{download::SavedImage, selectors, Generated, LOGIN_REQUIRED};
+use crate::browser::BrowserSession;
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;

@@ -1,13 +1,9 @@
 mod cdp;
-mod compose;
-mod download;
-mod flow;
 mod process;
-mod selectors;
 
-pub use download::SavedImage;
 pub use process::{ensure_private_dir, lock_profile, run_login};
 
+use crate::chatgpt::selectors;
 use crate::config::{Config, Paths};
 use cdp::CdpClient;
 use process::{
@@ -19,15 +15,6 @@ use serde_json::{json, Value};
 use std::{path::PathBuf, process::Child, time::Duration};
 use tokio::time::{sleep, Instant};
 use tracing::{info, warn};
-
-pub const LOGIN_REQUIRED: &str = "login necessário: rode `azam-images-bridge login`";
-
-/// Result of one generation: the chat URL and the images already saved under `out/`.
-#[derive(Debug)]
-pub struct Generated {
-    pub chat_url: String,
-    pub images: Vec<SavedImage>,
-}
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const PAGE_READY_SETTLE: Duration = Duration::from_millis(100);
@@ -51,9 +38,9 @@ pub struct PageState {
 }
 
 pub struct BrowserSession {
-    url: String,
+    pub(crate) url: String,
     executable: PathBuf,
-    paths: Paths,
+    pub(crate) paths: Paths,
     child: Option<Child>,
     cdp: Option<CdpClient>,
 }
@@ -123,7 +110,7 @@ impl BrowserSession {
             .ok_or_else(|| "Browser process handle was lost".to_owned())
     }
 
-    fn cdp(&self) -> Result<CdpClient, String> {
+    pub(crate) fn cdp(&self) -> Result<CdpClient, String> {
         self.cdp
             .clone()
             .ok_or_else(|| "Browser CDP is not connected".to_owned())

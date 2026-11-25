@@ -2,7 +2,8 @@
 //! stderr (see `init_logging` in `main.rs`).
 
 use crate::{
-    browser::{lock_profile, BrowserSession, Generated},
+    browser::{lock_profile, BrowserSession},
+    chatgpt::Generated,
     config::{self, Config, Paths, MAX_IMAGE_BYTES},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -203,7 +204,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::browser::SavedImage;
+    use crate::chatgpt::SavedImage;
     use std::path::PathBuf;
 
     fn image(name: &str, bytes_len: usize) -> SavedImage {

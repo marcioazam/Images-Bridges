@@ -1,6 +1,7 @@
 //! Image download (in-page `fetch` → base64), format check and atomic save under `out/`.
 
-use super::{ensure_private_dir, selectors, BrowserSession};
+use super::selectors;
+use crate::browser::{ensure_private_dir, BrowserSession};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
 use std::{

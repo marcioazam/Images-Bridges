@@ -1,4 +1,5 @@
-use super::{selectors, BrowserSession};
+use super::selectors;
+use crate::browser::BrowserSession;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;

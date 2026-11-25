@@ -1,9 +1,7 @@
 //! MCP contract of `azam-images-bridge serve` over stdio. Tests without Chrome run by default;
 //! the rest need Chrome + Xvfb (`DISPLAY`) and are `#[ignore]`.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use serde_json::json;
 use serial_test::serial;
 use std::{fs, os::unix::fs::PermissionsExt, thread, time::Duration};

@@ -240,3 +240,4 @@ Donos por arquivo (sequência serializa sobreposições)
 
 ## Resultados
 - Tarefa 1 (2026-11-25): tag `v0.1.0` em `722ea5e`; branch `feat/sota-bridge`; binário v0.1.0 copiado para `~/.local/share/azam-images-bridge/bin/azam-images-bridge.v0.1.0` (3.420.440 bytes, sha256 `26f883bc8ab16460e3025a21a01a92bd1ffa50b8183ef31a0592760d07813312`). Teto de binário (A8): 3.420.440 + 3 MB = 6.566.168 bytes.
+- Tarefa 2 (2026-11-25): `src/chatgpt/` (mod, flow, compose, selectors, download) separado de `src/browser/` (mod, cdp, process); `tests/mcp_contract.rs` → `tests/contract/{main,basic}.rs`; `Generated`/`LOGIN_REQUIRED` foram para `chatgpt`. Testes antes/depois idênticos: padrão 37 unit + 3 contrato + 1 probe_cli passam (11+2 ignorados); `--ignored --skip live_` 11 contrato + 2 probe_cli passam. Clippy `-D warnings` e structure sem findings.
