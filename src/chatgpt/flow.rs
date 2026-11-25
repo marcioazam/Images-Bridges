@@ -2,14 +2,17 @@
 //! prompt → send → wait → download. Pure decisions (end of generation, refusal text) are
 //! separated from the CDP steps so they can be unit-tested.
 
-use super::{download::SavedImage, selectors, Generated, LOGIN_REQUIRED};
+use super::{
+    download::SavedImage,
+    selectors::{self, Element, Strategy},
+    Generated, LOGIN_REQUIRED,
+};
 use crate::browser::BrowserSession;
 use crate::telemetry::{
     artifacts,
     error::{ErrorKind, FlowError},
 };
 use serde::Deserialize;
-use serde_json::Value;
 use std::{path::Path, time::Duration};
 use tokio::time::{sleep, timeout_at, Instant};
 use tracing::{info, warn};
@@ -170,7 +173,7 @@ impl BrowserSession {
     }
 
     /// `start` already opened the home URL; reload it only if the page landed on an old chat.
-    async fn ensure_new_chat(&mut self) -> Result<(), String> {
+    async fn ensure_new_chat(&mut self) -> Result<(), FlowError> {
         let path = self.evaluate("location.pathname").await?;
         if path.as_str().is_some_and(|path| path.starts_with("/c/")) {
             let home = self.url.clone();
@@ -184,12 +187,12 @@ impl BrowserSession {
 
     /// Switches to Chat mode when its toggle exists and is not pressed.
     async fn ensure_chat_mode(&self) -> Result<(), String> {
-        let Some(point) = self.find_point(selectors::CHAT_MODE_FINDER).await? else {
+        let Some(toggle) = self.try_locate(Element::ChatMode, true).await? else {
             info!("no Chat/Work toggle on the page; keeping the current mode");
             return Ok(());
         };
-        if point.pressed.as_deref() == Some("false") {
-            self.cdp()?.click_at(point.x, point.y).await?;
+        if let (Some((x, y)), Some("false")) = (toggle.point, toggle.pressed.as_deref()) {
+            self.cdp()?.click_at(x, y).await?;
             sleep(MODE_SETTLE).await;
         }
         Ok(())
@@ -198,38 +201,29 @@ impl BrowserSession {
     /// `+` → "Create image" (trusted clicks), then the pill must show in the composer.
     async fn choose_create_image(&self) -> Result<(), FlowError> {
         for attempt in 1..=CREATE_IMAGE_ATTEMPTS {
-            self.click_when_found(
-                selectors::PLUS_SELECTOR,
-                &selectors::plus_finder(),
-                STEP_WAIT,
-            )
-            .await?;
+            self.click_element(Element::Plus, STEP_WAIT).await?;
             match self
-                .click_when_found(
-                    selectors::CREATE_IMAGE_ITEM,
-                    selectors::CREATE_IMAGE_FINDER,
-                    STEP_WAIT,
-                )
+                .click_element(Element::CreateImageItem, STEP_WAIT)
                 .await
             {
-                Ok(()) => break,
-                Err(error) if attempt == CREATE_IMAGE_ATTEMPTS => return Err(error.into()),
+                Ok(_) => break,
+                Err(error) if attempt == CREATE_IMAGE_ATTEMPTS => return Err(error),
                 Err(error) => warn!(%error, "the + menu did not open; clicking + again"),
             }
         }
-        let cdp = self.cdp()?;
         let deadline = Instant::now() + STEP_WAIT;
         loop {
-            if cdp.evaluate(&selectors::create_image_pill_script()).await? == Value::Bool(true) {
+            if self
+                .try_locate(Element::CreateImagePill, false)
+                .await?
+                .is_some()
+            {
                 return Ok(());
             }
             if Instant::now() >= deadline {
                 return Err(FlowError::new(
                     ErrorKind::ElementNotFound,
-                    format!(
-                        "seletor `{}` não encontrado: o modo imagem não ativou",
-                        selectors::CREATE_IMAGE_PILL
-                    ),
+                    "elemento `create_image_pill` não encontrado: o modo imagem não ativou",
                 ));
             }
             sleep(Duration::from_millis(250)).await;
@@ -257,8 +251,9 @@ impl BrowserSession {
                 }
             };
             errors = 0;
-            let state: PollState = serde_json::from_value(value)
+            let mut state: PollState = serde_json::from_value(value)
                 .map_err(|error| format!("Could not read the generation state: {error}"))?;
+            self.poll_fallbacks(&mut state).await;
             match tracker.observe(&state, sent.elapsed()) {
                 Outcome::Continue => {}
                 Outcome::Done => return Ok(state.url),
@@ -269,6 +264,24 @@ impl BrowserSession {
                         refusal_message(text.as_str().unwrap_or_default()),
                     ));
                 }
+            }
+        }
+    }
+}
+
+impl BrowserSession {
+    /// The poll script only knows the css selectors; when it sees neither Stop nor images, the
+    /// accessibility tree gets a look (best effort: a CDP error keeps the css reading).
+    async fn poll_fallbacks(&self, state: &mut PollState) {
+        if !state.generating {
+            if let Ok(Some(_)) = self.find_by(Element::Stop, Strategy::Aria).await {
+                self.note_strategy(Element::Stop, Strategy::Aria);
+                state.generating = true;
+            }
+        }
+        if !state.generating && state.image_count == 0 {
+            if let Ok(sources) = self.aria_image_sources().await {
+                state.image_count = sources.len();
             }
         }
     }

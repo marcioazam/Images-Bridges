@@ -17,7 +17,11 @@ use tracing::{info, info_span, warn, Instrument, Span};
 
 /// Milliseconds per `step`, accumulated (a step may run more than once).
 #[derive(Clone, Default, Debug)]
-pub struct StepRecorder(Arc<Mutex<BTreeMap<String, u64>>>);
+pub struct StepRecorder(
+    Arc<Mutex<BTreeMap<String, u64>>>,
+    /// Element → strategy (`css`, `aria`, `key`) that found it in this call.
+    Arc<Mutex<BTreeMap<String, String>>>,
+);
 
 /// Records the elapsed time on drop, so a step cut short by a deadline or a cancel is timed.
 struct StepTimer<'a> {
@@ -45,6 +49,19 @@ impl StepRecorder {
 
     pub fn snapshot(&self) -> BTreeMap<String, u64> {
         self.0.lock().map(|steps| steps.clone()).unwrap_or_default()
+    }
+
+    /// Stores the strategy that found `element`; true when it differs from the last one.
+    pub fn set_strategy(&self, element: &str, strategy: &str) -> bool {
+        self.1.lock().is_ok_and(|mut map| {
+            map.insert(element.to_owned(), strategy.to_owned())
+                .as_deref()
+                != Some(strategy)
+        })
+    }
+
+    pub fn strategies(&self) -> BTreeMap<String, String> {
+        self.1.lock().map(|map| map.clone()).unwrap_or_default()
     }
 
     /// Runs `work` inside `info_span!("step", step)` and logs one JSON line when it ends.
@@ -214,7 +231,7 @@ impl CallGuard {
             error_kind: error.map(|kind| kind.as_str().to_owned()),
             duration_ms: elapsed_ms(self.started),
             steps: self.steps.snapshot(),
-            strategies: BTreeMap::new(),
+            strategies: self.steps.strategies(),
             reasoning_effort: None,
             prompt_sha256: sha,
             prompt_len: len,
@@ -259,6 +276,21 @@ mod tests {
         let snapshot = steps.snapshot();
         assert!(snapshot.contains_key("send"));
         assert!(snapshot["wait"] >= 25, "{snapshot:?}");
+    }
+
+    #[test]
+    fn strategies_report_changes_and_reach_calls_jsonl() {
+        let steps = StepRecorder::default();
+        assert!(steps.set_strategy("send", "css"));
+        assert!(!steps.set_strategy("send", "css"));
+        assert!(steps.set_strategy("send", "aria"));
+        let dir = tempfile::tempdir().unwrap();
+        let mut guard = CallGuard::new("id", &Span::none(), "x", Some(dir.path().into()));
+        guard.steps().set_strategy("plus", "aria");
+        guard.finish(None, 1);
+        let text = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
+        let line: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+        assert_eq!(line["strategies"]["plus"], "aria");
     }
 
     #[test]

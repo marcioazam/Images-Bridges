@@ -1,21 +1,29 @@
 mod browser;
 mod chatgpt;
 mod config;
+mod map;
 mod mcp;
-mod probe;
 mod telemetry;
 
 use config::{Config, Paths};
+use map::MapOptions;
 use std::{path::PathBuf, process::ExitCode};
 
-const USAGE: &str = "usage: azam-images-bridge <serve|login>";
+const USAGE: &str = "usage: azam-images-bridge <serve|login|map|probe>";
+const MAP_USAGE: &str =
+    "usage: azam-images-bridge map [--dump <dir>] [--create-image] [--attach <png>] [--open <url>]";
 const PROBE_USAGE: &str = "usage: azam-images-bridge probe --dump <dir> [--click-plus]";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Serve,
     Login,
-    Probe { dir: PathBuf, click_plus: bool },
+    Map(MapOptions),
+    /// Alias kept for the old flags.
+    Probe {
+        dir: PathBuf,
+        click_plus: bool,
+    },
 }
 
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
@@ -23,6 +31,26 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
     match args.next().as_deref() {
         Some("serve") if args.next().is_none() => Ok(Command::Serve),
         Some("login") if args.next().is_none() => Ok(Command::Login),
+        Some("map") => {
+            let mut options = MapOptions::default();
+            while let Some(argument) = args.next() {
+                let mut value = || args.next().ok_or(MAP_USAGE);
+                match argument.as_str() {
+                    "--dump" => options.dump = Some(PathBuf::from(value()?)),
+                    "--create-image" => options.create_image = true,
+                    "--attach" => options.attach = Some(PathBuf::from(value()?)),
+                    "--open" => {
+                        let url = value()?;
+                        if !(url.starts_with("https://") || url.starts_with("http://")) {
+                            return Err(MAP_USAGE.to_owned());
+                        }
+                        options.open = Some(url);
+                    }
+                    _ => return Err(MAP_USAGE.to_owned()),
+                }
+            }
+            Ok(Command::Map(options))
+        }
         Some("probe") => {
             let (mut dir, mut click_plus) = (None, false);
             while let Some(argument) = args.next() {
@@ -82,7 +110,10 @@ async fn run(command: Command) -> Result<Exit, String> {
         Command::Login => browser::run_login(&config, &paths)
             .await
             .map(|()| Exit::Normal),
-        Command::Probe { dir, click_plus } => probe::run(&config, &paths, &dir, click_plus)
+        Command::Map(options) => map::run_map(&config, &paths, &options)
+            .await
+            .map(|()| Exit::Normal),
+        Command::Probe { dir, click_plus } => map::run_probe(&config, &paths, &dir, click_plus)
             .await
             .map(|()| Exit::Normal),
         Command::Serve => match mcp::serve(config, paths).await? {
@@ -111,6 +142,32 @@ mod tests {
                 click_plus: true
             })
         );
+        assert_eq!(
+            parse(&["x", "map"]),
+            Ok(Command::Map(MapOptions::default()))
+        );
+        assert_eq!(
+            parse(&[
+                "x",
+                "map",
+                "--dump",
+                "/tmp/d",
+                "--create-image",
+                "--attach",
+                "/tmp/a.png",
+                "--open",
+                "http://127.0.0.1:1/?mode=nocss"
+            ]),
+            Ok(Command::Map(MapOptions {
+                dump: Some("/tmp/d".into()),
+                create_image: true,
+                attach: Some("/tmp/a.png".into()),
+                open: Some("http://127.0.0.1:1/?mode=nocss".into()),
+            }))
+        );
+        assert!(parse(&["x", "map", "--dump"]).is_err());
+        assert!(parse(&["x", "map", "--open", "file:///etc/passwd"]).is_err());
+        assert!(parse(&["x", "map", "--bogus"]).is_err());
         assert!(parse(&["x"]).is_err());
         assert!(parse(&["x", "serve", "extra"]).is_err());
         assert!(parse(&["x", "probe"]).is_err());

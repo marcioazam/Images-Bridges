@@ -3,6 +3,7 @@
 mod compose;
 mod download;
 mod flow;
+mod locate;
 pub(crate) mod selectors;
 
 pub use download::SavedImage;

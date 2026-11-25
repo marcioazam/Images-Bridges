@@ -1,4 +1,7 @@
-use super::selectors;
+use super::{
+    locate::Located,
+    selectors::{self, Element},
+};
 use crate::browser::BrowserSession;
 use crate::telemetry::error::{ErrorKind, FlowError};
 use serde::Deserialize;
@@ -15,13 +18,6 @@ const EDGE_CHARS: usize = 80;
 pub(super) struct ComposerState {
     present: bool,
     pub(super) text: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct ClickPoint {
-    pub(super) x: f64,
-    pub(super) y: f64,
-    pub(super) pressed: Option<String>,
 }
 
 fn normalized(text: &str) -> String {
@@ -49,20 +45,12 @@ pub(super) fn composer_holds(actual: &str, expected: &str) -> bool {
 }
 
 impl BrowserSession {
-    pub async fn wait_for_composer(&self, deadline: Instant) -> Result<(), String> {
-        let cdp = self.cdp()?;
-        loop {
-            if cdp.evaluate(&selectors::composer_ready_script()).await? == Value::Bool(true) {
-                return Ok(());
-            }
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "seletor `{}` não encontrado: o composer do ChatGPT não apareceu",
-                    selectors::COMPOSER_SELECTOR
-                ));
-            }
-            sleep(Duration::from_millis(250)).await;
-        }
+    /// Waits for the composer (css, then the accessibility tree) up to `deadline`.
+    pub async fn wait_for_composer(&self, deadline: Instant) -> Result<(), FlowError> {
+        let wait = deadline.saturating_duration_since(Instant::now());
+        self.locate_within(Element::Composer, wait)
+            .await
+            .map(|_| ())
     }
 
     pub(super) async fn composer_state(&self) -> Result<ComposerState, String> {
@@ -72,35 +60,6 @@ impl BrowserSession {
                 .await?,
         )
         .map_err(|error| format!("Could not read the composer state: {error}"))
-    }
-
-    /// Center of the element `finder` returns (scrolled into view), if any.
-    pub(super) async fn find_point(&self, finder: &str) -> Result<Option<ClickPoint>, String> {
-        let value = self
-            .cdp()?
-            .evaluate(&selectors::click_point_script(finder))
-            .await?;
-        serde_json::from_value(value)
-            .map_err(|error| format!("Could not read a click point: {error}"))
-    }
-
-    /// Trusted click (CDP mouse events) on the element `finder` returns, waiting up to `wait` for it.
-    pub(super) async fn click_when_found(
-        &self,
-        name: &str,
-        finder: &str,
-        wait: Duration,
-    ) -> Result<(), String> {
-        let deadline = Instant::now() + wait;
-        loop {
-            if let Some(point) = self.find_point(finder).await? {
-                return self.cdp()?.click_at(point.x, point.y).await;
-            }
-            if Instant::now() >= deadline {
-                return Err(format!("seletor `{name}` não encontrado"));
-            }
-            sleep(Duration::from_millis(200)).await;
-        }
     }
 
     async fn press_backspace(&self) -> Result<(), String> {
@@ -115,19 +74,22 @@ impl BrowserSession {
         Ok(())
     }
 
-    async fn focus_composer(&self) -> Result<(), String> {
-        if self
-            .cdp()?
-            .evaluate(&selectors::focus_composer_script())
-            .await?
-            != Value::Bool(true)
-        {
-            return Err(format!(
-                "seletor `{}` não encontrado: não consegui focar o composer",
-                selectors::COMPOSER_SELECTOR
-            ));
+    /// Focuses the composer in the page; when its css selectors miss, clicks the one found
+    /// through the accessibility tree.
+    pub(super) async fn focus_composer(&self) -> Result<(), String> {
+        let cdp = self.cdp()?;
+        if cdp.evaluate(&selectors::focus_composer_script()).await? == Value::Bool(true) {
+            return Ok(());
         }
-        Ok(())
+        match self.try_locate(Element::Composer, false).await? {
+            Some(Located {
+                point: Some((x, y)),
+                ..
+            }) => cdp.click_at(x, y).await,
+            _ => {
+                Err("elemento `composer` não encontrado: não consegui focar o composer".to_owned())
+            }
+        }
     }
 
     /// ChatGPT restores unsent drafts, so the composer is emptied and checked before typing.
@@ -180,12 +142,8 @@ impl BrowserSession {
     }
 
     async fn click_send_and_confirm(&self) -> Result<(), FlowError> {
-        self.click_when_found(
-            selectors::SEND_NAME,
-            &selectors::send_finder(),
-            SEND_CONFIRM_TIMEOUT,
-        )
-        .await?;
+        self.click_element(Element::Send, SEND_CONFIRM_TIMEOUT)
+            .await?;
         let sent = Instant::now() + SEND_CONFIRM_TIMEOUT;
         while Instant::now() < sent {
             if self.composer_state().await?.text.trim().is_empty() {

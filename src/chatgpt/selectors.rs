@@ -12,13 +12,13 @@ pub const COMPOSER_SELECTORS: &[&str] = &[
 ];
 
 pub const PLUS_SELECTOR: &str = r#"button[aria-label="Add files and more"]"#;
-pub const CREATE_IMAGE_ITEM: &str = "item `Create image`/`Criar imagem` do menu +";
-pub const CREATE_IMAGE_PILL: &str = "pílula `Create image`/`Criar imagem` no composer";
-pub const SEND_NAME: &str =
-    r#"button[aria-label="Send"] / button[aria-label="Send prompt"] / [data-testid="send-button"]"#;
 pub const GALLERY_IMAGE_SELECTOR: &str = r#"[data-testid="generated-image-gallery"] img"#;
 /// The gallery of trending templates also holds `<img>`; those never are results.
 const TEMPLATE_IMAGE_HOST: &str = "persistent.oaistatic.com";
+
+pub fn is_template_image(src: &str) -> bool {
+    src.contains(TEMPLATE_IMAGE_HOST)
+}
 
 pub const SEND_SELECTORS: &[&str] = &[
     r#"button[aria-label="Send"]"#,
@@ -59,32 +59,19 @@ fn script(body: String) -> String {
     format!("(() => {{{PRELUDE}\n{body}\n}})()")
 }
 
-/// JS expressions (using the prelude) that evaluate to the element to click, or null.
-pub fn plus_finder() -> String {
-    format!("firstVisible({})", js_list(&[PLUS_SELECTOR]))
-}
-
-pub fn send_finder() -> String {
-    format!("firstVisible({})", js_list(SEND_SELECTORS))
-}
-
+/// JS expressions (using the prelude) that evaluate to the element, or null.
 pub const CHAT_MODE_FINDER: &str = "[...document.querySelectorAll('button[aria-pressed]')].find((button) => visible(button) && (button.innerText || '').trim().toLowerCase() === 'chat') || null";
 
 /// Menu items are role-less `<button>`s in a `position: fixed` popover (`offsetParent` is
 /// null), so visibility comes from the rect and the label from the first line of the text.
 pub const CREATE_IMAGE_FINDER: &str = "[...document.querySelectorAll('button')].find((button) => visible(button) && createImageLabel.test((button.innerText || '').trim().split('\\n')[0].trim())) || null";
 
-/// Scrolls the element into view and returns its center (and `aria-pressed`) for a trusted
-/// CDP click; synthetic `el.click()` does not open the Radix menu.
-pub fn click_point_script(finder: &str) -> String {
-    script(format!(
-        r#"const element = {finder};
-if (!element) return null;
-element.scrollIntoView({{ block: 'center' }});
-const rect = element.getBoundingClientRect();
-return {{ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, pressed: element.getAttribute('aria-pressed') }};"#
-    ))
-}
+/// Pill of the image mode: a visible leaf element of the composer form whose text is the label.
+const CREATE_IMAGE_PILL_FINDER: &str = "(() => { const composer = [...document.querySelectorAll('[contenteditable=\"true\"][role=\"textbox\"], #prompt-textarea, textarea')].find(visible); if (!composer) return null; const scope = composer.closest('form') || composer.parentElement?.parentElement?.parentElement || document.body; return [...scope.querySelectorAll('*')].find((element) => visible(element) && element.children.length === 0 && createImageLabel.test((element.textContent || '').trim())) || null; })()";
+
+const REASONING_HIGH_FINDER: &str = "[...document.querySelectorAll('[role=menuitemradio],[role=menuitem],[role=option],button')].find((element) => visible(element) && /^(high|alta)$/i.test((element.innerText || '').trim().split('\\n')[0].trim())) || null";
+
+const LOGIN_FINDER: &str = "[...document.querySelectorAll('a,button')].find((element) => visible(element) && /^\\s*(log\\s*in|sign\\s*in|entrar)\\s*$/i.test((element.innerText || '').trim())) || null";
 
 pub fn focus_composer_script() -> String {
     script(format!(
@@ -103,27 +90,10 @@ return document.activeElement === composer || composer.contains(document.activeE
 
 pub fn composer_state_script() -> String {
     script(format!(
-        r#"const composer = firstVisible({composers});
+        r#"const active = document.activeElement;
+const composer = firstVisible({composers}) || (active && (active.isContentEditable || active.tagName === 'TEXTAREA') ? active : null);
 const text = composer ? String(composer.value ?? composer.innerText ?? '') : '';
 return {{ present: Boolean(composer), text }};"#,
-        composers = js_list(COMPOSER_SELECTORS)
-    ))
-}
-
-pub fn composer_ready_script() -> String {
-    script(format!(
-        "return Boolean(firstVisible({composers}));",
-        composers = js_list(COMPOSER_SELECTORS)
-    ))
-}
-
-/// True once the composer shows the "Create image" pill (a leaf element inside its form).
-pub fn create_image_pill_script() -> String {
-    script(format!(
-        r#"const composer = firstVisible({composers});
-if (!composer) return false;
-const scope = composer.closest('form') || composer.parentElement?.parentElement?.parentElement || document.body;
-return [...scope.querySelectorAll('*')].some((element) => visible(element) && element.children.length === 0 && createImageLabel.test((element.textContent || '').trim()));"#,
         composers = js_list(COMPOSER_SELECTORS)
     ))
 }
@@ -192,6 +162,382 @@ pub const PAGE_STATE_SCRIPT: &str = r#"(() => {
   return { url: location.href, title: document.title, logged_in: !login && composer, login_prompt: login };
 })()"#;
 
+/// Logical targets of the flow (glossary of docs/2026-11-25-sota-bridge.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Element {
+    Composer,
+    Send,
+    Stop,
+    Plus,
+    CreateImageItem,
+    CreateImagePill,
+    FileInput,
+    UploadPreview,
+    ReasoningControl,
+    ReasoningHighOption,
+    ChatMode,
+    LoginPrompt,
+    GalleryImage,
+    UserTurn,
+    NewChat,
+}
+
+impl Element {
+    pub const ALL: [Element; 15] = [
+        Self::Composer,
+        Self::Send,
+        Self::Stop,
+        Self::Plus,
+        Self::CreateImageItem,
+        Self::CreateImagePill,
+        Self::FileInput,
+        Self::UploadPreview,
+        Self::ReasoningControl,
+        Self::ReasoningHighOption,
+        Self::ChatMode,
+        Self::LoginPrompt,
+        Self::GalleryImage,
+        Self::UserTurn,
+        Self::NewChat,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Composer => "composer",
+            Self::Send => "send",
+            Self::Stop => "stop",
+            Self::Plus => "plus",
+            Self::CreateImageItem => "create_image_item",
+            Self::CreateImagePill => "create_image_pill",
+            Self::FileInput => "file_input",
+            Self::UploadPreview => "upload_preview",
+            Self::ReasoningControl => "reasoning_control",
+            Self::ReasoningHighOption => "reasoning_high_option",
+            Self::ChatMode => "chat_mode",
+            Self::LoginPrompt => "login_prompt",
+            Self::GalleryImage => "gallery_image",
+            Self::UserTurn => "user_turn",
+            Self::NewChat => "new_chat",
+        }
+    }
+}
+
+/// One CSS-side strategy: a selector, or a JS expression (prelude in scope) returning the
+/// element or null, for matches a selector cannot express (text of the first line).
+#[derive(Debug, Clone, Copy)]
+pub enum Css {
+    Sel(&'static str),
+    Js(&'static str),
+}
+
+/// Accessibility-tree strategy: `role` plus accessible names (en/pt). `contains` = the name
+/// only has to contain one of `names`, case-insensitive; otherwise it is an exact match.
+#[derive(Debug, Clone, Copy)]
+pub struct Aria {
+    pub role: &'static str,
+    pub names: &'static [&'static str],
+    pub contains: bool,
+}
+
+/// Keyboard shortcut standing in for the element; `needs` must be found by css/aria first
+/// (Enter only makes sense with the composer present).
+#[derive(Debug, Clone, Copy)]
+pub struct KeyFallback {
+    pub label: &'static str,
+    pub key: &'static str,
+    pub code: &'static str,
+    pub vk: u32,
+    /// CDP bitmask: Ctrl 2, Shift 8.
+    pub modifiers: u32,
+    pub text: Option<&'static str>,
+    pub needs: Option<Element>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ElementSpec {
+    pub css: &'static [Css],
+    pub aria: &'static [Aria],
+    pub key: Option<KeyFallback>,
+    /// The match may be invisible (hidden `<input type=file>`).
+    pub hidden_ok: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Strategy {
+    Css,
+    Aria,
+    Key,
+}
+
+impl Strategy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Css => "css",
+            Self::Aria => "aria",
+            Self::Key => "key",
+        }
+    }
+}
+
+impl ElementSpec {
+    /// Strategies in the order they are tried: css, then aria, then the keyboard.
+    pub fn order(&self) -> Vec<Strategy> {
+        let mut order = Vec::new();
+        if !self.css.is_empty() {
+            order.push(Strategy::Css);
+        }
+        if !self.aria.is_empty() {
+            order.push(Strategy::Aria);
+        }
+        if self.key.is_some() {
+            order.push(Strategy::Key);
+        }
+        order
+    }
+
+    #[cfg(test)]
+    /// Individual fallbacks available (each selector, each role entry, the shortcut).
+    pub fn strategy_count(&self) -> usize {
+        self.css.len() + self.aria.len() + usize::from(self.key.is_some())
+    }
+}
+
+const ENTER: KeyFallback = KeyFallback {
+    label: "Enter",
+    key: "Enter",
+    code: "Enter",
+    vk: 13,
+    modifiers: 0,
+    text: Some("\r"),
+    needs: Some(Element::Composer),
+};
+
+const NEW_CHAT_SHORTCUT: KeyFallback = KeyFallback {
+    label: "Ctrl+Shift+O",
+    key: "O",
+    code: "KeyO",
+    vk: 79,
+    modifiers: 2 | 8,
+    text: None,
+    needs: None,
+};
+
+// Macros, not `const fn`s: only struct literals are promoted to `'static` slices.
+macro_rules! exact {
+    ($role:expr, $names:expr $(,)?) => {
+        Aria {
+            role: $role,
+            names: $names,
+            contains: false,
+        }
+    };
+}
+
+macro_rules! containing {
+    ($role:expr, $names:expr $(,)?) => {
+        Aria {
+            role: $role,
+            names: $names,
+            contains: true,
+        }
+    };
+}
+
+const fn spec(css: &'static [Css], aria: &'static [Aria]) -> ElementSpec {
+    ElementSpec {
+        css,
+        aria,
+        key: None,
+        hidden_ok: false,
+    }
+}
+
+/// Strategies per element. The first css entry of the confirmed ones is what v0.1.0 used
+/// (docs/chatgpt-element-map.md lists which are still unconfirmed).
+pub fn element_spec(element: Element) -> ElementSpec {
+    use Css::{Js, Sel};
+    match element {
+        Element::Composer => spec(
+            &[
+                Sel(COMPOSER_SELECTOR),
+                Sel("#prompt-textarea"),
+                Sel("div.ProseMirror[contenteditable='true']"),
+                Sel("textarea[data-testid='prompt-textarea']"),
+            ],
+            &[containing!(
+                "textbox",
+                &[
+                    "ask chatgpt",
+                    "pergunte ao chatgpt",
+                    "message chatgpt",
+                    "mensagem"
+                ],
+            )],
+        ),
+        Element::Send => ElementSpec {
+            key: Some(ENTER),
+            ..spec(
+                &[
+                    Sel(r#"button[aria-label="Send"]"#),
+                    Sel(r#"button[aria-label="Send prompt"]"#),
+                    Sel(r#"[data-testid="send-button"]"#),
+                    Sel(r#"button[aria-label^="Enviar" i]"#),
+                ],
+                &[exact!(
+                    "button",
+                    &["Send", "Send prompt", "Enviar", "Enviar prompt"],
+                )],
+            )
+        },
+        Element::Stop => spec(
+            &[
+                Sel(r#"button[aria-label="Stop"]"#),
+                Sel(r#"button[aria-label="Stop streaming"]"#),
+                Sel(r#"button[data-testid="stop-button"]"#),
+                Sel(r#"button[aria-label^="Parar" i]"#),
+            ],
+            &[exact!(
+                "button",
+                &["Stop", "Stop streaming", "Parar", "Parar de transmitir"],
+            )],
+        ),
+        Element::Plus => spec(
+            &[
+                Sel(PLUS_SELECTOR),
+                Sel(r#"button[data-testid="composer-plus-btn"]"#),
+            ],
+            &[exact!(
+                "button",
+                &["Add files and more", "Adicionar arquivos e mais"],
+            )],
+        ),
+        Element::CreateImageItem => spec(
+            &[Js(CREATE_IMAGE_FINDER)],
+            &[
+                containing!("button", &["create image", "criar imagem"]),
+                containing!("menuitem", &["create image", "criar imagem"]),
+            ],
+        ),
+        Element::CreateImagePill => spec(
+            &[Js(CREATE_IMAGE_PILL_FINDER)],
+            &[containing!("button", &["create image", "criar imagem"])],
+        ),
+        Element::FileInput => ElementSpec {
+            hidden_ok: true,
+            ..spec(
+                &[
+                    Sel(r#"input[type="file"]"#),
+                    Sel(r#"input[type="file"][accept*="image"]"#),
+                ],
+                &[containing!(
+                    "button",
+                    &["upload", "attach", "anexar", "enviar arquivo"]
+                )],
+            )
+        },
+        Element::UploadPreview => spec(
+            &[
+                Sel(r#"[data-testid*="attachment"]"#),
+                Sel(r#"[data-testid*="file-thumbnail"]"#),
+            ],
+            &[containing!(
+                "img",
+                &["attachment", "uploaded", "anexo", "imagem enviada"],
+            )],
+        ),
+        Element::ReasoningControl => spec(
+            &[
+                Sel(r#"button[aria-label*="reasoning" i]"#),
+                Sel(r#"button[aria-label*="raciocínio" i]"#),
+                Sel(r#"[data-testid*="reasoning"]"#),
+            ],
+            &[containing!(
+                "button",
+                &[
+                    "reasoning",
+                    "esforço de raciocínio",
+                    "raciocínio",
+                    "thinking"
+                ],
+            )],
+        ),
+        Element::ReasoningHighOption => spec(
+            &[Js(REASONING_HIGH_FINDER)],
+            &[
+                exact!("menuitemradio", &["High", "Alta"]),
+                exact!("option", &["High", "Alta"]),
+                exact!("menuitem", &["High", "Alta"]),
+            ],
+        ),
+        Element::ChatMode => spec(&[Js(CHAT_MODE_FINDER)], &[exact!("button", &["Chat"])]),
+        Element::LoginPrompt => spec(
+            &[Js(LOGIN_FINDER)],
+            &[
+                exact!("button", &["Log in", "Entrar"]),
+                exact!("link", &["Log in", "Entrar"]),
+            ],
+        ),
+        Element::GalleryImage => spec(
+            &[
+                Sel(GALLERY_IMAGE_SELECTOR),
+                Sel(r#"[data-testid="generated-image-preview"] img"#),
+            ],
+            &[containing!("img", &["generated image", "imagem gerada"])],
+        ),
+        Element::UserTurn => spec(
+            &[
+                Sel(r#"[data-message-author-role="user"]"#),
+                Sel(r#"[data-testid="user-message"]"#),
+                Sel(r#"article[data-turn="user"]"#),
+            ],
+            &[containing!("article", &["you said", "você disse"])],
+        ),
+        Element::NewChat => ElementSpec {
+            key: Some(NEW_CHAT_SHORTCUT),
+            ..spec(
+                &[
+                    Sel(r#"a[data-testid="create-new-chat-button"]"#),
+                    Sel(r#"[data-testid="new-chat-button"]"#),
+                ],
+                &[
+                    exact!("link", &["New chat", "Novo chat"]),
+                    exact!("button", &["New chat", "Novo chat"]),
+                ],
+            )
+        },
+    }
+}
+
+/// `{index, x, y, pressed, visible}` of the first css strategy that matches, or null; the
+/// element is scrolled into view so the point is clickable (a trusted CDP click is needed,
+/// `el.click()` does not open the Radix menu).
+pub fn locate_css_script(spec: &ElementSpec) -> String {
+    let finders: Vec<String> = spec
+        .css
+        .iter()
+        .map(|css| match css {
+            Css::Sel(selector) if spec.hidden_ok => {
+                format!("() => all([{}])[0] || null", Value::from(*selector))
+            }
+            Css::Sel(selector) => format!("() => firstVisible([{}])", Value::from(*selector)),
+            Css::Js(expression) => format!("() => {expression}"),
+        })
+        .collect();
+    script(format!(
+        r#"const finders = [{finders}];
+for (let index = 0; index < finders.length; index++) {{
+  let element = null;
+  try {{ element = finders[index](); }} catch (error) {{ element = null; }}
+  if (!element) continue;
+  element.scrollIntoView({{ block: 'center' }});
+  const rect = element.getBoundingClientRect();
+  return {{ index, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, pressed: element.getAttribute('aria-pressed'), visible: visible(element) }};
+}}
+return null;"#,
+        finders = finders.join(",\n")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,11 +548,12 @@ mod tests {
         for selector in COMPOSER_SELECTORS {
             assert!(script.contains(&Value::from(*selector).to_string()));
         }
-        let send = send_finder();
+        let send = locate_css_script(&element_spec(Element::Send));
         for selector in SEND_SELECTORS {
             assert!(send.contains(&Value::from(*selector).to_string()));
         }
-        assert!(plus_finder().contains("Add files and more"));
+        let plus = locate_css_script(&element_spec(Element::Plus));
+        assert!(plus.contains("Add files and more") && plus.contains("scrollIntoView"));
         let poll = poll_script();
         assert!(poll.contains(r#"button[aria-label=\"Stop\"]"#));
         assert!(poll.contains("generated-image-gallery"));
@@ -214,11 +561,65 @@ mod tests {
     }
 
     #[test]
-    fn click_script_wraps_the_finder() {
-        let script = click_point_script(CREATE_IMAGE_FINDER);
-        assert!(script.contains("scrollIntoView"));
+    fn css_script_keeps_the_finders_and_uses_rect_not_offset_parent() {
+        let script = locate_css_script(&element_spec(Element::CreateImageItem));
+        assert!(script.contains("createImageLabel"));
         assert!(script.contains("getBoundingClientRect"));
         assert!(!script.contains("offsetParent"));
+        let file = locate_css_script(&element_spec(Element::FileInput));
+        assert!(file.contains("all([") && !file.contains("firstVisible(["));
+    }
+
+    #[test]
+    fn registry_covers_the_fifteen_elements_with_two_or_more_strategies() {
+        let names: std::collections::BTreeSet<_> =
+            Element::ALL.iter().map(|element| element.name()).collect();
+        assert_eq!(names.len(), 15);
+        for element in Element::ALL {
+            assert!(
+                element_spec(element).strategy_count() >= 2,
+                "{} needs a fallback",
+                element.name()
+            );
+        }
+    }
+
+    #[test]
+    fn registry_css_matches_the_shared_selector_lists() {
+        for (element, list) in [
+            (Element::Composer, COMPOSER_SELECTORS),
+            (Element::Send, SEND_SELECTORS),
+            (Element::Stop, STOP_SELECTORS),
+        ] {
+            let selectors: Vec<&str> = element_spec(element)
+                .css
+                .iter()
+                .filter_map(|css| match css {
+                    Css::Sel(selector) => Some(*selector),
+                    Css::Js(_) => None,
+                })
+                .collect();
+            assert_eq!(selectors, list, "{}", element.name());
+        }
+    }
+
+    #[test]
+    fn strategies_run_css_then_aria_then_key() {
+        assert_eq!(
+            element_spec(Element::Send).order(),
+            [Strategy::Css, Strategy::Aria, Strategy::Key]
+        );
+        assert_eq!(
+            element_spec(Element::NewChat).order(),
+            [Strategy::Css, Strategy::Aria, Strategy::Key]
+        );
+        assert_eq!(
+            element_spec(Element::Plus).order(),
+            [Strategy::Css, Strategy::Aria]
+        );
+        let send = element_spec(Element::Send);
+        assert_eq!(send.key.unwrap().needs, Some(Element::Composer));
+        assert!(send.aria[0].names.contains(&"Enviar"));
     }
 
     #[test]

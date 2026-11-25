@@ -1,6 +1,6 @@
 //! Image download (in-page `fetch` → base64), format check and atomic save under `out/`.
 
-use super::selectors;
+use super::selectors::{self, Element, Strategy};
 use crate::browser::{ensure_private_dir, BrowserSession};
 use crate::telemetry::error::{ErrorKind, FlowError};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -114,8 +114,16 @@ impl BrowserSession {
 
     async fn fetch_images(&self) -> Result<Vec<Vec<u8>>, FlowError> {
         let value = self.evaluate(&selectors::generated_images_script()).await?;
-        let sources: Vec<String> = serde_json::from_value(value)
+        let mut sources: Vec<String> = serde_json::from_value(value)
             .map_err(|error| format!("Could not read the generated images: {error}"))?;
+        if sources.is_empty() {
+            sources = self.aria_image_sources().await?;
+            if !sources.is_empty() {
+                self.note_strategy(Element::GalleryImage, Strategy::Aria);
+            }
+        } else {
+            self.note_strategy(Element::GalleryImage, Strategy::Css);
+        }
         if sources.is_empty() {
             return Err(FlowError::new(
                 ErrorKind::NoImage,

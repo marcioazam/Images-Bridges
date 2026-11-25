@@ -21,6 +21,9 @@
 </main>
 <form id="form" onsubmit="return false">
   <button type="button" id="plus" aria-label="Add files and more">+</button>
+  <button type="button" id="reasoning" aria-label="Reasoning effort">Thinking</button>
+  <input type="file" id="file" accept="image/*" hidden>
+  <span id="lbl-plus" hidden>Add files and more</span><span id="lbl-send" hidden>Send</span>
   <span id="pillslot"></span>
   <div contenteditable="true" role="textbox" aria-label="Ask ChatGPT" id="composer"></div>
   <button type="button" id="send" aria-label="Send">&#8593;</button>
@@ -59,9 +62,21 @@
       $('composer').textContent = $('composer').textContent + $('composer').textContent;
     });
   }
+  // nocss: Send and + lose aria-label (and so every css selector) but keep their accessible
+  // name, through aria-labelledby: only the accessibility tree finds them.
+  if (mode === 'nocss') {
+    for (const id of ['plus', 'send']) {
+      $(id).removeAttribute('aria-label');
+      $(id).setAttribute('aria-labelledby', 'lbl-' + id);
+    }
+  }
   // noplus: the attachments menu button is gone (UI change).
   if (mode === 'noplus') $('plus').remove();
 
+  // map --attach: the page shows what the file input received.
+  $('file').addEventListener('change', () => {
+    $('log').textContent = 'attached:' + [...$('file').files].map((file) => file.name).join(',');
+  });
   $('plus')?.addEventListener('click', () => $('menu').classList.toggle('open'));
   $('menu').addEventListener('click', (event) => {
     const item = event.target.closest('button');
