@@ -2,12 +2,11 @@
 //! stdout is never touched (it carries the MCP protocol in `serve`).
 
 pub mod artifacts;
-// `state_dir_from` etc. are used by the report subcommand (later task).
-#[allow(dead_code)]
 pub mod calls;
 pub mod error;
 #[cfg(feature = "otel")]
 mod otel;
+pub mod report;
 pub mod trace;
 
 use std::{os::unix::fs::DirBuilderExt, path::Path, time::Duration};

@@ -6,6 +6,7 @@ use crate::{
     browser::{ensure_private_dir, lock_profile, BrowserSession},
     chatgpt::selectors::{Element, Strategy},
     config::{Config, Paths},
+    telemetry::error::FlowError,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
@@ -165,23 +166,22 @@ fn element_entry(found: Option<(Strategy, &str, bool)>) -> Value {
     }
 }
 
-async fn map_page(session: &mut BrowserSession, options: &MapOptions) -> Result<Value, String> {
+/// Starts Chrome on the configured page and waits for the composer; a logged-out page has
+/// none, so the map reports that instead of failing.
+pub async fn load_home(session: &mut BrowserSession) -> Result<(), FlowError> {
     session.start().await?;
-    // A logged-out page has no composer: the map reports that instead of failing.
     let _ = session
         .wait_for_composer(Instant::now() + COMPOSER_WAIT)
         .await;
     sleep(HYDRATION_SETTLE).await;
-    if options.create_image {
-        session.click_element(Element::Plus, STEP_WAIT).await?;
-        session
-            .click_element(Element::CreateImageItem, STEP_WAIT)
-            .await?;
-        sleep(MENU_SETTLE).await;
-    }
-    if let Some(png) = &options.attach {
-        attach(session, png).await?;
-    }
+    Ok(())
+}
+
+/// Locates every registry element on the current page without clicking or typing:
+/// name → `element_entry`.
+pub async fn locate_all(
+    session: &BrowserSession,
+) -> Result<serde_json::Map<String, Value>, String> {
     let mut elements = serde_json::Map::new();
     for element in Element::ALL {
         let located = session.try_locate(element, true).await?;
@@ -192,6 +192,22 @@ async fn map_page(session: &mut BrowserSession, options: &MapOptions) -> Result<
         );
         elements.insert(element.name().to_owned(), entry);
     }
+    Ok(elements)
+}
+
+async fn map_page(session: &mut BrowserSession, options: &MapOptions) -> Result<Value, String> {
+    load_home(session).await?;
+    if options.create_image {
+        session.click_element(Element::Plus, STEP_WAIT).await?;
+        session
+            .click_element(Element::CreateImageItem, STEP_WAIT)
+            .await?;
+        sleep(MENU_SETTLE).await;
+    }
+    if let Some(png) = &options.attach {
+        attach(session, png).await?;
+    }
+    let elements = locate_all(session).await?;
     let state = session.page_state().await?;
     let report = json!({
         "url": state.url,

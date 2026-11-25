@@ -3,13 +3,15 @@ mod chatgpt;
 mod config;
 mod map;
 mod mcp;
+mod status;
 mod telemetry;
 
 use config::{Config, Paths};
 use map::MapOptions;
 use std::{path::PathBuf, process::ExitCode};
 
-const USAGE: &str = "usage: azam-images-bridge <serve|login|map|probe>";
+const USAGE: &str = "usage: azam-images-bridge <serve|login|map|probe|report>";
+const REPORT_USAGE: &str = "usage: azam-images-bridge report [--since <N>(m|h|d)] [--json]";
 const MAP_USAGE: &str =
     "usage: azam-images-bridge map [--dump <dir>] [--create-image] [--attach <png>] [--open <url>]";
 const PROBE_USAGE: &str = "usage: azam-images-bridge probe --dump <dir> [--click-plus]";
@@ -19,6 +21,10 @@ enum Command {
     Serve,
     Login,
     Map(MapOptions),
+    Report {
+        since: String,
+        json: bool,
+    },
     /// Alias kept for the old flags.
     Probe {
         dir: PathBuf,
@@ -50,6 +56,18 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
                 }
             }
             Ok(Command::Map(options))
+        }
+        Some("report") => {
+            let (mut since, mut json) = (telemetry::report::DEFAULT_SINCE.to_owned(), false);
+            while let Some(argument) = args.next() {
+                match argument.as_str() {
+                    "--since" => since = args.next().ok_or(REPORT_USAGE)?,
+                    "--json" => json = true,
+                    _ => return Err(REPORT_USAGE.to_owned()),
+                }
+            }
+            telemetry::report::parse_since(&since)?;
+            Ok(Command::Report { since, json })
         }
         Some("probe") => {
             let (mut dir, mut click_plus) = (None, false);
@@ -103,6 +121,10 @@ enum Exit {
 }
 
 async fn run(command: Command) -> Result<Exit, String> {
+    // Reads only calls.jsonl: no browser config, no profile directory.
+    if let Command::Report { since, json } = &command {
+        return telemetry::report::run_report(since, *json).map(|()| Exit::Normal);
+    }
     let config = Config::from_env()?;
     let paths = Paths::from_env()?;
     browser::ensure_private_dir(&paths.home)?;
@@ -113,6 +135,7 @@ async fn run(command: Command) -> Result<Exit, String> {
         Command::Map(options) => map::run_map(&config, &paths, &options)
             .await
             .map(|()| Exit::Normal),
+        Command::Report { .. } => unreachable!("handled above"),
         Command::Probe { dir, click_plus } => map::run_probe(&config, &paths, &dir, click_plus)
             .await
             .map(|()| Exit::Normal),
@@ -168,6 +191,28 @@ mod tests {
         assert!(parse(&["x", "map", "--dump"]).is_err());
         assert!(parse(&["x", "map", "--open", "file:///etc/passwd"]).is_err());
         assert!(parse(&["x", "map", "--bogus"]).is_err());
+        assert_eq!(
+            parse(&["x", "report"]),
+            Ok(Command::Report {
+                since: "24h".into(),
+                json: false
+            })
+        );
+        assert_eq!(
+            parse(&["x", "report", "--json", "--since", "30m"]),
+            Ok(Command::Report {
+                since: "30m".into(),
+                json: true
+            })
+        );
+        for bad in [
+            &["x", "report", "--since"][..],
+            &["x", "report", "--since", "24"],
+            &["x", "report", "--since", "0h"],
+            &["x", "report", "--bogus"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
         assert!(parse(&["x"]).is_err());
         assert!(parse(&["x", "serve", "extra"]).is_err());
         assert!(parse(&["x", "probe"]).is_err());

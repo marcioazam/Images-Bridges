@@ -176,8 +176,27 @@ fn validate_output_dir(text: &str, roots: &[PathBuf]) -> Result<PathBuf, String>
     Ok(real)
 }
 
+/// A known image extension is dropped once: the saved file gets the one of its mime, so
+/// `gato.png` stays `gato.png` instead of `gato.png.png`.
+fn strip_image_extension(name: &str) -> &str {
+    for ext in [".png", ".jpg", ".jpeg", ".webp"] {
+        if let Some(stem) = name
+            .len()
+            .checked_sub(ext.len())
+            .filter(|at| *at > 0)
+            .and_then(|at| name.get(..at).zip(name.get(at..)))
+            .filter(|(_, tail)| tail.eq_ignore_ascii_case(ext))
+            .map(|(stem, _)| stem)
+        {
+            return stem;
+        }
+    }
+    name
+}
+
 /// The extension comes from the image's mime, so `filename` is only the stem.
 fn validate_filename(name: &str) -> Result<String, String> {
+    let name = strip_image_extension(name);
     let bad = |why: &str| Err(format!("filename: {why}"));
     if name.trim().is_empty() {
         bad("não pode ser vazio")
@@ -517,6 +536,37 @@ mod tests {
         ] {
             assert!(validate(&raw(&bad), &roots).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_known_image_extension_is_dropped_from_the_filename_once() {
+        let name = |text: &str| {
+            validate(
+                &RawOptions {
+                    filename: Some(text.to_owned()),
+                    ..RawOptions::default()
+                },
+                &[],
+            )
+        };
+        for (given, stem) in [
+            ("gato.png", "gato"),
+            ("gato.JPG", "gato"),
+            ("gato.Jpeg", "gato"),
+            ("gato.webp", "gato"),
+            ("gato.png.png", "gato.png"),
+            ("gato.gif", "gato.gif"),
+            ("gatopng", "gatopng"),
+            ("é.png", "é"),
+        ] {
+            assert_eq!(
+                name(given).unwrap().filename.as_deref(),
+                Some(stem),
+                "{given}"
+            );
+        }
+        assert!(name(".png").is_err(), "a bare extension has no stem");
+        assert!(name("  .png").is_err());
     }
 
     #[test]

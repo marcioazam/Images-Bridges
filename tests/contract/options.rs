@@ -196,7 +196,13 @@ fn the_new_parameters_are_optional_in_the_schema() {
     let home = tempfile::tempdir().unwrap();
     let (mut client, _) = McpClient::start(Some(home.path()), Some("http://127.0.0.1:9/"));
     let list = client.tools_list();
-    let schema = &list["tools"][0]["inputSchema"];
+    let tool = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "generate_image")
+        .unwrap();
+    let schema = &tool["inputSchema"];
     for name in [
         "reference_images",
         "aspect_ratio",

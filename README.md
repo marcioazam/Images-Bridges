@@ -6,10 +6,16 @@ Estado: funcional (geração real verificada em 2026-11-25). Subcomandos: `serve
 
 ## Tool `generate_image`
 
-- Entrada: `prompt` (obrigatório, 1–4000 caracteres), `timeout_seconds` (opcional, 30–480, padrão 300; inclui a espera na fila do perfil).
-- Sucesso: texto com `<path> (<mime>, <bytes> bytes)` por imagem e `chat: <url>`, mais um bloco `image` por arquivo ≤ 8 MB. Arquivos em `out/<UTC-ms>-<pid>-<n>.<png|webp|jpg>`, modo 0600.
+- Entrada: `prompt` (obrigatório, 1–4000 caracteres), `timeout_seconds` (opcional, 30–480, padrão 300; inclui a espera na fila do perfil), `reference_images`, `aspect_ratio`, `transparent_background`, `conversation_url`, `output_dir` e `filename` (opcionais; limites no schema e nas `instructions` do servidor). Em `filename`, uma extensão de imagem (`.png`, `.jpg`, `.jpeg`, `.webp`) é ignorada: `gato.png` gera `gato.png`, não `gato.png.png`.
+- Sucesso: texto com `<path> (<mime>, <bytes> bytes)` por imagem e `chat: <url>`, mais um bloco `image` por arquivo ≤ 8 MB, e `structuredContent` (`outputSchema`): `{call_id, chat_url, reasoning_effort: "high"|"unavailable", duration_ms, images: [{path, copy_path|null, mime, bytes, width, height}]}`. Arquivos em `out/<UTC-ms>-<pid>-<n>.<png|webp|jpg>`, modo 0600.
 - Erros (`isError: true`): `login necessário: rode \`azam-images-bridge login\``, `o ChatGPT respondeu sem imagem: …`, `timeout: a geração passou de N s`, `ocupado: outra geração está usando o perfil`, ``seletor `X` não encontrado`` e entrada inválida.
+- Erro estruturado: além do texto, `structuredContent` = `{call_id, error_kind, artifacts_dir|null}` (não segue o `outputSchema`, que descreve o sucesso).
 - Progresso: notificação a cada 10 s quando o cliente manda `progressToken` (o nycode manda e rearma o timeout).
+
+## Tool `bridge_status` e subcomando `report`
+
+- `bridge_status { check_ui?: bool }` (só leitura): versão, display do Xvfb ativo?, perfil existe, lock livre/ocupado, login conhecido (`ok`/`login_required`/`unknown`, do último `calls.jsonl`), última chamada e contagem de 24 h; mesma saída em `structuredContent`. Sem `check_ui` não abre Chrome nem cria arquivos. Com `check_ui: true` abre o Chrome no Xvfb com o perfil, carrega a home e devolve por elemento a estratégia vencedora (`css`, `aria`, `key`) ou `missing`, sem clicar, digitar nem enviar; com o perfil em uso falha com `ocupado`.
+- `azam-images-bridge report [--since <N>(m|h|d)] [--json]` (padrão 24h): lê `calls.jsonl` (linhas inválidas são contadas e puladas) e imprime total, ok/erro/cancelado, erros por `error_kind`, p50/p95 (nearest-rank) global e por passo, estratégia vencedora por elemento e contagem de `reasoning_effort`.
 
 ## Registro no nycode
 

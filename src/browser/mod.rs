@@ -4,6 +4,7 @@ mod process;
 mod xvfb;
 
 pub use process::{ensure_private_dir, lock_profile, run_login};
+pub use xvfb::{display_accepts, DEFAULT_SOCKET_DIR};
 
 use crate::chatgpt::selectors;
 use crate::config::{Config, Paths};
@@ -21,7 +22,7 @@ use serde_json::{json, Value};
 use std::{path::PathBuf, process::Child, time::Duration};
 use tokio::time::{sleep, Instant};
 use tracing::{info, warn};
-use xvfb::{ensure_display, systemctl_starter, DisplayTarget, DEFAULT_SOCKET_DIR};
+use xvfb::{ensure_display, systemctl_starter, DisplayTarget};
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const PAGE_READY_SETTLE: Duration = Duration::from_millis(100);

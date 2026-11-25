@@ -31,6 +31,11 @@ fn socket_path(display: &str, socket_dir: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("xvfb_unavailable: display inválido: {display}"))
 }
 
+/// True when `display` accepts connections right now (read-only: never starts the unit).
+pub fn display_accepts(display: &str, socket_dir: &Path) -> bool {
+    socket_path(display, socket_dir).is_ok_and(|socket| UnixStream::connect(socket).is_ok())
+}
+
 /// `systemctl --user start` of the Xvfb unit; the error carries its stderr.
 pub fn systemctl_starter() -> Result<(), String> {
     let output = Command::new("systemctl")
@@ -109,6 +114,15 @@ mod tests {
             Arc,
         },
     };
+
+    #[test]
+    fn display_accepts_is_read_only_and_validates_the_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(!display_accepts(":94", dir.path()));
+        assert!(!display_accepts("94", dir.path()));
+        let _listener = UnixListener::bind(dir.path().join("X94")).expect("bind");
+        assert!(display_accepts(":94", dir.path()));
+    }
 
     #[tokio::test]
     async fn missing_socket_and_idle_starter_fail_fast_with_the_stable_prefix() {
