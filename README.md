@@ -27,11 +27,14 @@ Em `~/.nycode/agent/mcp.json`:
   "args": ["serve"],
   "env": {"DISPLAY": ":94"},
   "timeout": 600,
-  "exposure": "deferred"
+  "exposure": "deferred",
+  "description": "…uma chamada por imagem, sem loops"
 }
 ```
 
-Rollback: remover essa entrada; `systemctl --user disable --now azam-images-bridge-xvfb.service` e apagar a unit em `~/.config/systemd/user/`; apagar `~/.local/share/azam-images-bridge/` (perfil logado e imagens).
+Skill do nycode: `~/.nycode/agent/skills/azam-images/SKILL.md` (quando usar, opções, diagnóstico, limites).
+
+Rollback desta versão (SOTA, 2026-11-25): copiar `~/.local/share/azam-images-bridge/bin/azam-images-bridge.v0.1.0` sobre o binário (tag `v0.1.0`), restaurar `~/.nycode/agent/mcp.json.bak-2026-11-25-sota` e remover `~/.nycode/agent/skills/azam-images/`. Rollback total: remover essa entrada; `systemctl --user disable --now azam-images-bridge-xvfb.service` e apagar a unit em `~/.config/systemd/user/`; apagar `~/.local/share/azam-images-bridge/` (perfil logado e imagens).
 
 ## Aviso de risco (ToS)
 
@@ -58,6 +61,12 @@ Rode no desktop, com o `DISPLAY` do usuário: abre o Chrome com o perfil dedicad
 - `AZAM_IMAGES_HOME`: raiz de dados (absoluta; padrão `~/.local/share/azam-images-bridge`) com `chrome-profile/`, `profile.lock` e `out/` (dirs 0700).
 - `AZAM_IMAGES_URL`: padrão `https://chatgpt.com/`; só aceita chatgpt.com (https) ou `http://127.0.0.1:<porta>/...` (fixture de teste).
 - `AZAM_IMAGES_CHROME`: padrão `/usr/bin/google-chrome`.
+- `AZAM_IMAGES_DISPLAY`: display do Xvfb dedicado (padrão `:94`; sempre usado por `serve`, `map` e `check_ui`; o `DISPLAY` herdado é ignorado). `AZAM_IMAGES_XVFB_WAIT`: espera pelo Xvfb, 1–60 s (padrão 10); sem display → erro `xvfb_unavailable`.
+- `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (opcional): exporta os traces por OTLP/HTTP; sem eles nada sai da máquina. `OTEL_SDK_DISABLED=true` desliga.
+
+## Observabilidade
+
+Em `$XDG_STATE_HOME/azam-images-bridge/` (padrão `~/.local/state/…`): `logs/` (JSON por passo com `trace_id`, `call_id`, `duration_ms`, `outcome`), `calls.jsonl` (uma linha por chamada: passos, estratégias de localização, `reasoning_effort`, outcome/`error_kind`) e `artifacts/<call_id>/` em todo erro (screenshot, DOM, `elements.json`, console; 0700/0600, últimos 50). O erro devolvido cita `call_id` e a pasta. `azam-images-bridge map [--dump]` mapeia a UI sem enviar nada (contrato em `docs/chatgpt-element-map.md`).
 
 ## Limites
 
