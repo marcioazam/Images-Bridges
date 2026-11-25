@@ -169,7 +169,9 @@ mod tests {
     #[tokio::test]
     async fn a_stale_socket_file_is_not_a_live_display() {
         let dir = tempfile::tempdir().expect("tempdir");
-        drop(UnixListener::bind(dir.path().join("X94")).expect("bind"));
+        // A plain file, not a bound-then-dropped listener: a sibling test's fork can hold the
+        // listener fd until exec, keeping it connectable (observed 1/20 full-suite runs).
+        std::fs::write(dir.path().join("X94"), b"").expect("stale file");
         let result = ensure_display(":94", Duration::from_millis(200), dir.path(), || {
             Err("boom".to_owned())
         })
