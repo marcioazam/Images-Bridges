@@ -11,12 +11,16 @@
   .pill { background: #def; padding: 2px 8px; border-radius: 8px; }
   [hidden] { display: none !important; }
   img { max-width: 128px; }
+  /* growsend: Send starts 90px up and slides down (400 ms) once the prompt is long. */
+  .gs #send { position: relative; top: -90px; transition: top 400ms; }
+  .gs #send.grown { top: 0; }
 </style></head>
 <body>
 <header id="top"></header>
 <main id="main">
   <div id="toggle"><button aria-pressed="true">Chat</button><button aria-pressed="false">Work</button></div>
   <div id="log"></div>
+  <div id="turns"></div>
   <div data-testid="generated-image-gallery" id="gallery"></div>
 </main>
 <form id="form" onsubmit="return false">
@@ -42,6 +46,9 @@
   // Generation length in ms: slow ~12 s by default, `delay` overrides (e.g. 40000).
   const delay = Number(q.get('delay')) || (mode === 'slow' ? 12000 : 1500);
   const $ = (id) => document.getElementById(id);
+  // Modes combine with commas (`mode=growsend,pill`): pill, growsend, ignoreclick,
+  // senddisabled, slowclear.
+  const has = (name) => mode.split(',').includes(name);
 
   if (mode === 'logged_out') {
     $('form').remove();
@@ -73,6 +80,22 @@
   // noplus: the attachments menu button is gone (UI change).
   if (mode === 'noplus') $('plus').remove();
 
+  // pill: the image-mode pill lives INSIDE the composer as a non-editable span and is required
+  // to get an image; clearing/typing that destroys it yields a text-only reply.
+  if (has('growsend')) $('form').classList.add('gs');
+  if (has('senddisabled')) $('send').disabled = true;
+  let moving = false;
+  const composerText = () => [...$('composer').childNodes]
+    .filter((node) => !(node.nodeType === 1 && node.getAttribute('contenteditable') === 'false'))
+    .map((node) => node.textContent).join('').trim();
+  $('composer').addEventListener('input', () => {
+    if (has('growsend') && composerText().length > 150 && !$('send').classList.contains('grown')) {
+      $('send').classList.add('grown');
+      moving = true;
+      setTimeout(() => { moving = false; }, 450);
+    }
+  });
+
   // map --attach: the page shows what the file input received.
   $('file').addEventListener('change', () => {
     $('log').textContent = 'attached:' + [...$('file').files].map((file) => file.name).join(',');
@@ -82,7 +105,9 @@
     const item = event.target.closest('button');
     if (!item) return;
     $('menu').classList.remove('open');
-    if (item.dataset.item === 'image') {
+    if (item.dataset.item === 'image' && has('pill')) {
+      $('composer').innerHTML = '<span class="pill" contenteditable="false">Create image</span>&nbsp;';
+    } else if (item.dataset.item === 'image') {
       $('pillslot').innerHTML = '<span class="pill">Create image</span>';
     }
   });
@@ -112,17 +137,31 @@
     canvas.toBlob(resolve, 'image/png');
   });
 
-  $('send').addEventListener('click', () => {
-    if (!$('composer').innerText.trim()) return;
+  const doSend = () => {
+    if ($('send').disabled || !composerText()) return;
     // stuck: the message is never accepted, so the text stays in the composer.
     if (mode === 'stuck') return;
-    // chatgpt.com empties the composer once the message is accepted.
-    $('composer').textContent = '';
+    // The test reads this counter on the fixture server: one accepted send = one request.
+    fetch('/__sent', { keepalive: true }).catch(() => {});
+    const hasPill = Boolean($('composer').querySelector('.pill'));
+    const turn = document.createElement('div');
+    turn.setAttribute('data-message-author-role', 'user');
+    $('turns').appendChild(turn);
+    // chatgpt.com empties the composer once the message is accepted (slowclear: 12 s later).
+    const clear = () => { $('composer').textContent = ''; };
+    if (has('slowclear')) setTimeout(clear, 12000); else clear();
     history.replaceState(null, '', '/c/00000000-0000-4000-8000-000000000001?mode=' + mode);
     $('send').hidden = true;
     $('stop').hidden = false;
     $('log').textContent = 'Working on it';
     if (mode === 'never') return;
+    if (has('pill') && !hasPill) {
+      setTimeout(() => {
+        $('log').textContent = 'Text reply without image mode.';
+        $('stop').hidden = true;
+      }, 300);
+      return;
+    }
     setTimeout(async () => {
       if (mode === 'refuse') {
         $('log').textContent = "I can't help with that.";
@@ -139,6 +178,15 @@
       }
       $('stop').hidden = true;
     }, delay);
+  };
+  $('send').addEventListener('click', () => {
+    if (has('ignoreclick') || moving) return;
+    doSend();
+  });
+  $('composer').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.shiftKey) return;
+    event.preventDefault();
+    doSend();
   });
 })();
 </script>

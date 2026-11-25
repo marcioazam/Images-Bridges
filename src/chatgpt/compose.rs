@@ -44,6 +44,36 @@ pub(super) fn composer_holds(actual: &str, expected: &str) -> bool {
     actual.starts_with(&head) && actual.ends_with(&tail)
 }
 
+/// What the page shows after the send was attempted.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Signals {
+    pub composer_empty: bool,
+    pub url_has_c: bool,
+    pub stop_visible: bool,
+    pub user_turn_grew: bool,
+    pub send_disabled: bool,
+    pub send_visible: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Confirmed;
+
+pub(super) fn classify_submit(_signals: &Signals) -> Result<Confirmed, ErrorKind> {
+    todo!("red commit")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Next {
+    Confirmed,
+    Wait,
+    PressEnter,
+    Fail(ErrorKind),
+}
+
+pub(super) fn next_action(_elapsed: Duration, _signals: &Signals, _enter_sent: bool) -> Next {
+    todo!("red commit")
+}
+
 impl BrowserSession {
     /// Waits for the composer (css, then the accessibility tree) up to `deadline`.
     pub async fn wait_for_composer(&self, deadline: Instant) -> Result<(), FlowError> {
@@ -160,7 +190,96 @@ impl BrowserSession {
 
 #[cfg(test)]
 mod tests {
-    use super::composer_holds;
+    use super::{classify_submit, composer_holds, next_action, Confirmed, Next, Signals};
+    use crate::telemetry::error::ErrorKind;
+    use std::time::Duration;
+
+    fn secs(n: f64) -> Duration {
+        Duration::from_secs_f64(n)
+    }
+
+    #[test]
+    fn classify_submit_confirms_on_any_single_signal() {
+        let cases = [
+            Signals {
+                composer_empty: true,
+                ..Signals::default()
+            },
+            Signals {
+                url_has_c: true,
+                ..Signals::default()
+            },
+            Signals {
+                stop_visible: true,
+                ..Signals::default()
+            },
+            Signals {
+                user_turn_grew: true,
+                ..Signals::default()
+            },
+            // a late-clearing composer: URL and Stop already say it was sent
+            Signals {
+                url_has_c: true,
+                stop_visible: true,
+                send_visible: false,
+                ..Signals::default()
+            },
+        ];
+        for signals in cases {
+            assert_eq!(classify_submit(&signals), Ok(Confirmed), "{signals:?}");
+        }
+    }
+
+    #[test]
+    fn classify_submit_names_the_failure_when_nothing_confirms() {
+        let disabled = Signals {
+            send_disabled: true,
+            send_visible: true,
+            ..Signals::default()
+        };
+        assert_eq!(classify_submit(&disabled), Err(ErrorKind::SendDisabled));
+        let ignored = Signals {
+            send_visible: true,
+            ..Signals::default()
+        };
+        assert_eq!(classify_submit(&ignored), Err(ErrorKind::SendIgnored));
+        let stuck = Signals::default();
+        assert_eq!(classify_submit(&stuck), Err(ErrorKind::ComposerStuck));
+    }
+
+    #[test]
+    fn enter_is_pressed_once_after_two_and_a_half_seconds_without_signals() {
+        let none = Signals {
+            send_visible: true,
+            ..Signals::default()
+        };
+        assert_eq!(next_action(secs(1.0), &none, false), Next::Wait);
+        assert_eq!(next_action(secs(2.5), &none, false), Next::PressEnter);
+        assert_eq!(next_action(secs(3.0), &none, true), Next::Wait);
+        assert_eq!(
+            next_action(secs(20.0), &none, true),
+            Next::Fail(ErrorKind::SendIgnored)
+        );
+    }
+
+    #[test]
+    fn never_resends_once_a_signal_appeared() {
+        let late_clear = Signals {
+            url_has_c: true,
+            stop_visible: true,
+            ..Signals::default()
+        };
+        for elapsed in [0.5, 2.5, 5.0, 19.0, 25.0] {
+            assert_eq!(
+                next_action(secs(elapsed), &late_clear, false),
+                Next::Confirmed
+            );
+            assert_eq!(
+                next_action(secs(elapsed), &late_clear, true),
+                Next::Confirmed
+            );
+        }
+    }
 
     #[test]
     fn composer_check_accepts_reflowed_whitespace() {

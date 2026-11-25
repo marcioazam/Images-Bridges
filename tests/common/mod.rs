@@ -8,10 +8,14 @@ use std::{
     net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
     sync::mpsc::{channel, Receiver, RecvTimeoutError},
     thread,
     time::{Duration, Instant},
 };
+
+/// Sends the fixture page accepted: it fetches `/__sent` once per accepted send.
+pub static FIXTURE_SENDS: AtomicUsize = AtomicUsize::new(0);
 
 const FIXTURE: &str = include_str!("../fixtures/fake-chatgpt.html");
 
@@ -31,6 +35,13 @@ pub fn start_fixture_server() -> u16 {
                         Ok(0) | Err(_) => return,
                         Ok(count) => seen.extend_from_slice(&chunk[..count]),
                     }
+                }
+                if seen.starts_with(b"GET /__sent") {
+                    FIXTURE_SENDS.fetch_add(1, Ordering::SeqCst);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    return;
                 }
                 let body = FIXTURE.as_bytes();
                 let head = format!(
