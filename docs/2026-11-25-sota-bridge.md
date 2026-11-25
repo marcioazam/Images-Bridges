@@ -214,10 +214,10 @@ Donos por arquivo (sequência serializa sobreposições)
 ## Progresso
 - [x] 1. Registro /docs, branch, tag e backup
 - [x] 2. Reorganizar módulos e testes por domínio
-- [ ] 3. Telemetria base: logs, calls.jsonl e OTLP
+- [x] 3. Telemetria base: logs, calls.jsonl e OTLP
 - [ ] 4. Instrumentar fluxo, eventos CDP e artefatos
 - [ ] 5. Cancelamento e SIGTERM limpos
-- [ ] 6. Xvfb dedicado obrigatório
+- [x] 6. Xvfb dedicado obrigatório
 - [ ] 7. Mapa de elementos com fallback ARIA e teclado
 - [ ] 8. Mapear UI real e reproduzir o erro do composer
 - [ ] 9. Corrigir envio do composer (TDD)
@@ -235,6 +235,7 @@ Donos por arquivo (sequência serializa sobreposições)
 | — | — | — | 0/10 usadas |
 
 ## Surpresas
+- 2026-11-25 (tarefa 3): o worker rodou `login` para verificar logs, o que abriu o Chrome do perfil real no desktop até o timeout de 900 s; foi encerrado pelo PID. Briefs seguintes proíbem `login`.
 
 ## Decisões
 - 2026-11-25 (tarefa 2): `browser/mod.rs` usa `chatgpt::selectors::PAGE_STATE_SCRIPT` (uso circular entre módulos do mesmo crate, válido em Rust); aceito para não mudar lógica no refactor.
@@ -243,3 +244,4 @@ Donos por arquivo (sequência serializa sobreposições)
 - Tarefa 1 (2026-11-25): tag `v0.1.0` em `722ea5e`; branch `feat/sota-bridge`; binário v0.1.0 copiado para `~/.local/share/azam-images-bridge/bin/azam-images-bridge.v0.1.0` (3.420.440 bytes, sha256 `26f883bc8ab16460e3025a21a01a92bd1ffa50b8183ef31a0592760d07813312`). Teto de binário (A8): 3.420.440 + 3 MB = 6.566.168 bytes.
 - Tarefa 2 (2026-11-25): `src/chatgpt/` (mod, flow, compose, selectors, download) separado de `src/browser/` (mod, cdp, process); `tests/mcp_contract.rs` → `tests/contract/{main,basic}.rs`; `Generated`/`LOGIN_REQUIRED` foram para `chatgpt`. Testes antes/depois idênticos: padrão 37 unit + 3 contrato + 1 probe_cli passam (11+2 ignorados); `--ignored --skip live_` 11 contrato + 2 probe_cli passam. Clippy `-D warnings` e structure sem findings.
 - Tarefa 3 (2026-11-25): `src/telemetry/{mod,calls,otel}.rs`; feature `otel` default; opentelemetry/sdk/otlp 0.33.1 + tracing-opentelemetry 0.34.0 (um só opentelemetry no lock), reqwest 0.13.5 `rustls-no-provider` + ring via `install_default` no `main`, aws-lc-rs fora do lock; batch com runtime tokio (feature sdk `experimental_trace_batch_span_processor_with_async_runtime`); binário release 5.259.072 bytes (teto 6.566.168).
+- Tarefa 6 (2026-11-25): `src/browser/xvfb.rs` (`DisplayTarget`, `ensure_display` com starter `systemctl --user start` só para `:94`, erro `xvfb_unavailable:`); `serve`/`probe` lançam o Chrome com `DISPLAY` dedicado (`AZAM_IMAGES_DISPLAY`, padrão `:94`; `AZAM_IMAGES_XVFB_WAIT` 1–60 s, padrão 10) ignorando o DISPLAY herdado; `login` segue no desktop. cargo test, `--ignored --skip live_` (11+2), clippy e fmt verdes.

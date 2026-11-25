@@ -1,5 +1,6 @@
 mod cdp;
 mod process;
+mod xvfb;
 
 pub use process::{ensure_private_dir, lock_profile, run_login};
 
@@ -15,6 +16,7 @@ use serde_json::{json, Value};
 use std::{path::PathBuf, process::Child, time::Duration};
 use tokio::time::{sleep, Instant};
 use tracing::{info, warn};
+use xvfb::{ensure_display, systemctl_starter, DisplayTarget, DEFAULT_SOCKET_DIR};
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const PAGE_READY_SETTLE: Duration = Duration::from_millis(100);
@@ -41,6 +43,8 @@ pub struct BrowserSession {
     pub(crate) url: String,
     executable: PathBuf,
     pub(crate) paths: Paths,
+    display: String,
+    xvfb_wait: Duration,
     child: Option<Child>,
     cdp: Option<CdpClient>,
 }
@@ -51,6 +55,8 @@ impl BrowserSession {
             url: config.chatgpt_url.clone(),
             executable: config.browser_executable.clone(),
             paths: paths.clone(),
+            display: config.display.clone(),
+            xvfb_wait: config.xvfb_wait,
             child: None,
             cdp: None,
         }
@@ -80,12 +86,20 @@ impl BrowserSession {
                 "killed a browser left on the profile before launching"
             );
         }
+        ensure_display(
+            &self.display,
+            self.xvfb_wait,
+            std::path::Path::new(DEFAULT_SOCKET_DIR),
+            systemctl_starter,
+        )
+        .await?;
         let port = reserve_port().await?;
         let child = launch_browser(&LaunchOptions {
             executable: &self.executable,
             paths: &self.paths,
             url: &self.url,
             cdp_port: Some(port),
+            display: DisplayTarget::Dedicated(self.display.clone()),
         })?;
         self.child = Some(child);
         wait_for_json::<Value>(port, "/json/version", self.child_mut()?).await?;

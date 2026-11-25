@@ -19,4 +19,4 @@ mkdir -p "${unit_dir}"
 install -m 0644 "${repo}/infra/${unit}" "${unit_dir}/${unit}"
 systemctl --user daemon-reload
 systemctl --user enable --now "${unit}"
-echo "instalado: ${bin_dir}/azam-images-bridge (Xvfb :94 ativo)"
+echo "instalado: ${bin_dir}/azam-images-bridge (Xvfb ${AZAM_IMAGES_DISPLAY:-:94} ativo)"
