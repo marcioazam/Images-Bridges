@@ -105,6 +105,11 @@ pub struct McpClient {
 impl McpClient {
     /// `home`/`url` of `None` leave the server on its real defaults (live test only).
     pub fn spawn(home: Option<&Path>, url: Option<&str>) -> Self {
+        Self::spawn_with(home, url, &[])
+    }
+
+    /// Like `spawn`, with extra env applied last (they override the isolation defaults).
+    pub fn spawn_with(home: Option<&Path>, url: Option<&str>, envs: &[(&str, &str)]) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_azam-images-bridge"));
         command
             .arg("serve")
@@ -122,6 +127,19 @@ impl McpClient {
             Some(url) => command.env("AZAM_IMAGES_URL", url),
             None => command.env_remove("AZAM_IMAGES_URL"),
         };
+        // Fixture tests never reach a collector or the desktop display, whatever the host env.
+        for key in [
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            "OTEL_SDK_DISABLED",
+            "AZAM_IMAGES_XVFB_WAIT",
+        ] {
+            command.env_remove(key);
+        }
+        command.env("AZAM_IMAGES_DISPLAY", ":94");
+        for (key, value) in envs {
+            command.env(key, value);
+        }
         let mut child = command.spawn().expect("spawn azam-images-bridge serve");
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -143,7 +161,15 @@ impl McpClient {
 
     /// Spawn + `initialize` + `notifications/initialized`; returns the client and the result.
     pub fn start(home: Option<&Path>, url: Option<&str>) -> (Self, Value) {
-        let mut client = Self::spawn(home, url);
+        Self::start_with(home, url, &[])
+    }
+
+    pub fn start_with(
+        home: Option<&Path>,
+        url: Option<&str>,
+        envs: &[(&str, &str)],
+    ) -> (Self, Value) {
+        let mut client = Self::spawn_with(home, url, envs);
         let init = client.request(
             "initialize",
             json!({
