@@ -1,0 +1,242 @@
+Tier: T3 (sinais: contrato MCP público ampliado, automação de conta ChatGPT logada com risco ToS aceito, formato persistente novo de logs/artefatos, mudança de harness nycode, cancelamento/concorrência)
+
+Suposições (veto)
+- A1 (~90%, base: mcp.json global) harness = skill global `~/.nycode/agent/skills/azam-images/SKILL.md` + descrição nova no `mcp.json` + `instructions` do servidor; nada no AGENTS do bedrock-server.
+- A2 (~90%, base: spec MCP 2026-07-28 depreca logging, SEP-2577) observabilidade local + OTLP; sem `notifications/message`.
+- A3 (~90%, base: uso local single-user) logs gravam sha256, tamanho e 80 primeiros chars do prompt (inteiro só em `RUST_LOG=debug`); artefatos de erro contêm o DOM com a conversa: 0600, retenção 50, documentado no README.
+- A4 (~90%, base: Backdraw/MCP-ChatBridge) `reference_images` 1–4 arquivos PNG/JPEG/WebP ≤20 MB, só sob `$HOME` ou `/tmp`; `output_dir` absoluto só sob `$HOME` ou `/tmp` (defesa contra prompt injection).
+- A5 (~90%, base: regra 7 arquivos/pasta e 800 linhas) layout final: `src/` = main, config, mcp, map + dirs; `src/browser/` = mod, cdp, process, xvfb, ax; `src/chatgpt/` = mod, flow, compose, selectors, download, attach, options; `src/telemetry/` = mod, calls, otel, artifacts, report; `tests/` = live, probe_cli, report_cli + `common/`, `fixtures/`, `contract/` (main + módulos). `BrowserSession::cdp()` e `url` viram `pub(crate)`.
+- A6 (~90%) retenção: logs JSON diários 14 dias; últimos 50 diretórios de artefato.
+- A7 (~90%) mudanças aditivas: `prompt`/`timeout_seconds` e o texto de sucesso iguais; `structuredContent` só no sucesso via `#[tool(output_schema)]` (não `Json<T>`).
+- A8 (~90%, base: crates já no lock usam ring) feature `otel` **default**; `reqwest` com `rustls-tls-no-provider` + `rustls::crypto::ring::default_provider().install_default()` no `main`; teto de binário: +3 MB sobre o v0.1.0 (medido na tarefa 3).
+- A9 (~90%, base: pedido "via playwright ou automação"; CDP `Accessibility.queryAXTree` dá o mesmo `getByRole` do Playwright sem Node nem segundo driver) fallback de elementos = cadeia nativa CDP: CSS/`data-testid`/`aria-label` → árvore ARIA (role + nome en/pt) → atalho de teclado → erro com artefato. Playwright não entra como dependência.
+- A10 (~90%) IDs de aceite no repo (docs, comentários de teste) usam prefixo `SOTA-AC#` para não colidir com AC1–AC10 do v0.1.0.
+
+Estimativa: ~2.500 linhas Rust + ~1.000 de testes; ≤10 gerações live (ledger no /docs); 0 gerações para mapear elementos.
+
+Objetivo: evoluir `~/source/azam-images-bridge` para bridge MCP SOTA: corrigir a falha dominante (4 de 6 chamadas em 2026-11-25: "o ChatGPT não aceitou a mensagem: o composer ainda contém o texto", ~12 s, prompts longos), mapear todos os elementos do ChatGPT com fallback para o MCP funcionar mesmo com mudanças de UI, Chrome sempre invisível (Xvfb dedicado), observabilidade completa, opções novas, esforço de raciocínio Alta, e harness (skill, tools, instruções).
+
+Decisões do usuário (2026-11-25)
+- D1 Opções: `reference_images`, `aspect_ratio` + `transparent_background`, `conversation_url` + `output_dir`/`filename`, tool `bridge_status`.
+- D2 Invisível: Xvfb dedicado sempre; `serve`, `map` e `bridge_status` nunca usam o DISPLAY do desktop; headless rejeitado.
+- D3 Observabilidade: JSONL local + artefatos + OTLP opcional (liga só com `OTEL_EXPORTER_OTLP_ENDPOINT` ou `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`; `OTEL_SDK_DISABLED=true` desliga).
+- D4 Até 10 gerações reais nos testes.
+- D5 (autorização permanente do overlay) commit, push, PR e merge no repo privado após gate verde.
+- D6 (screenshot "Esforço de raciocínio → Alta") toda geração põe o esforço em Alta antes de enviar; sem o controle, segue e registra `reasoning_effort=unavailable`. Workers deste plano rodam com effort `high`.
+- D7 Mapear os elementos do ChatGPT e ter fallback de cada um (detalhado em A9).
+
+Evidência
+- Logs: sessões nycode 2026-11-25 (01a21304, 01a21346, 01a21402): 1 ok, 4 erro composer, 1 "MCP request aborted"; stderr do servidor não é persistido em lugar nenhum.
+- Código: `src/browser/compose.rs` `submit` confirma envio só por composer vazio em 8 s, sem Enter de fallback nem checagem de Send desabilitado; `cdp.rs:42-48` descarta eventos CDP; rmcp 3.11 `service.rs:1650-1730` só cancela o token no `notifications/cancelled` (o future da tool não é dropado); `launch_browser` é comum a serve/login/probe.
+- Pesquisa (Perplexity + Keenable, 2026-11-25): Backdraw (referências, aspect_ratio, transparente, conversation_url), Pixel Bridge (edit_image, status), kuchris chatgpt-desktop-image-mcp (Enter de fallback, `image_status`), MCP-ChatBridge (`DOM.setFileInputFiles`, política de imagens por host); spec MCP 2025-11-25/2026-07-28 (outputSchema, structuredContent, tasks); OTel semconv MCP em Development (`mcp.method.name`, `gen_ai.tool.name`, `network.transport=pipe`, traceparent em `_meta`); rmcp 3.11.0 é a versão atual; headless é mais detectado pelo Cloudflare que Xvfb.
+- Revisão fresh-context (Plan, high): C1 cancelamento, C2 donos de arquivo, H1–H5, M1–M8 incorporados abaixo.
+
+Glossário
+- Elemento: alvo lógico do fluxo (`composer`, `send`, `stop`, `plus`, `create_image_item`, `create_image_pill`, `file_input`, `upload_preview`, `reasoning_control`, `reasoning_high_option`, `chat_mode`, `login_prompt`, `gallery_image`, `user_turn`, `new_chat`).
+- Estratégia: forma de achar um elemento (css, ax, teclado); a primeira que acha vence e é registrada.
+- `step` (lista fechada): validate, lock, xvfb, chrome_start, page_load, login_check, new_chat, chat_mode, reasoning, create_image, attach, type, send, wait, download, save, close.
+- `error.kind` (lista fechada): validation, busy, xvfb_unavailable, chrome_start, login_required, element_not_found, attach_failed, send_disabled, send_ignored, composer_stuck, timeout, no_image, download_invalid, cancelled, internal.
+
+Não-objetivos: API paga, Gemini, fila assíncrona/tasks MCP, lote, apagar chats, Playwright como dependência, canário agendado.
+
+Critérios de aceitação
+AC1: WHEN um prompt longo (≥1.500 chars, multilinha) é enviado THE SYSTEM SHALL confirmar o envio por composer vazio, URL `/c/`, Stop visível ou turno do usuário novo, com Enter como fallback do clique, e gerar a imagem.
+AC2: IF o envio não é confirmado THEN THE SYSTEM SHALL retornar erro com `error.kind` send_disabled, send_ignored ou composer_stuck e o `call_id` do artefato, sem reenviar se algum sinal de envio apareceu.
+AC3: WHEN `serve`, `map` ou `bridge_status` lança o Chrome THE SYSTEM SHALL usar só o display dedicado (`AZAM_IMAGES_DISPLAY`, padrão `:94`), ignorando o DISPLAY herdado, e subir a unit do Xvfb quando o display for `:94` e o socket não aceitar conexão.
+AC4: IF o display dedicado não aceita conexão em `AZAM_IMAGES_XVFB_WAIT` (padrão 10 s) THEN THE SYSTEM SHALL falhar com `xvfb_unavailable` sem lançar Chrome.
+AC5: WHEN qualquer chamada termina THE SYSTEM SHALL gravar em `$XDG_STATE_HOME/azam-images-bridge/logs/` uma linha JSON por `step` com `trace_id`, `call_id` (UUIDv7), `duration_ms`, `outcome`, `error.kind`, e em `calls.jsonl` uma linha com `steps:{nome:ms}`, outcome, estratégias usadas e `reasoning_effort`.
+AC6: IF uma chamada falha com página viva THEN THE SYSTEM SHALL salvar, antes de fechar o Chrome e com até 5 s extras, em `artifacts/<call_id>/` screenshot PNG, DOM de `main`, estado de cada elemento do mapa e erros de console/JS, e terminar a mensagem de erro com `(call_id …, artefatos: <dir>)`.
+AC7: WHEN uma variável OTLP de D3 está definida THE SYSTEM SHALL exportar spans `tools/call generate_image` com `mcp.method.name`, `gen_ai.operation.name=execute_tool`, `gen_ai.tool.name`, `network.transport=pipe`, `error.type` e o `traceparent` de `_meta` como pai; sem elas, nenhuma conexão de telemetria.
+AC8: WHEN `azam-images-bridge report [--since <N>(m|h|d)]` roda THE SYSTEM SHALL imprimir total, taxa de sucesso, p50/p95 por `step` (nearest-rank) e contagem por `error.kind` e por estratégia de fallback usada.
+AC9: WHEN `reference_images` tem 1–4 arquivos válidos THE SYSTEM SHALL anexá-los pelo `file_input` e esperar os previews sem spinner antes de digitar.
+AC10: IF um arquivo de referência não existe, está fora de `$HOME`/`/tmp`, passa de 20 MB ou não tem magic PNG/JPEG/WebP THEN THE SYSTEM SHALL rejeitar antes de lançar o Chrome.
+AC11: WHEN `aspect_ratio` ou `transparent_background` vem THE SYSTEM SHALL acrescentar a instrução ao prompt enviado e devolver largura e altura reais da imagem.
+AC12: WHEN `conversation_url` (só `https://chatgpt.com/c/<id>`) vem THE SYSTEM SHALL continuar nessa conversa e baixar só imagens cujo `src`/id não existia antes do envio.
+AC13: WHEN `output_dir` e/ou `filename` vêm THE SYSTEM SHALL salvar ali com `create_new` (colisão → `-1`, `-2`; N imagens → `<nome>-<n>`), rejeitar nome vazio, com `/`, `..`, NUL ou `.` inicial, e manter cópia em `out/`.
+AC14: WHEN `bridge_status` é chamado THE SYSTEM SHALL devolver sem gerar imagem: Xvfb ok, lock livre (`try_lock`), versão, último `login_ok` e resumo das últimas 20 chamadas; com `check_ui: true` e lock livre, roda o mapa de elementos e devolve a estratégia que achou cada um.
+AC15: WHEN o cliente cancela a chamada ou o `serve` recebe SIGTERM/SIGINT THE SYSTEM SHALL encerrar o Chrome, liberar o lock e registrar `outcome=cancelled`.
+AC16: WHEN o sucesso é devolvido THE SYSTEM SHALL incluir `structuredContent` conforme `outputSchema` (images[path, mime, bytes, width, height], chat_url, call_id, reasoning_effort) mantendo o texto e os blocos image atuais.
+AC17: WHEN a skill `azam-images` existe THE SYSTEM SHALL ter frontmatter válido e citar cada parâmetro, `bridge_status`, `report`, `map`, artefatos, limite de uso e o aviso ToS.
+AC18: WHEN uma geração vai enviar o prompt THE SYSTEM SHALL pôr "Esforço de raciocínio" em Alta/High e registrar `reasoning_effort=high`; IF o controle não existe THEN THE SYSTEM SHALL enviar mesmo assim com `reasoning_effort=unavailable` e aviso.
+AC19: WHEN o seletor CSS primário de um elemento do mapa não acha nada THE SYSTEM SHALL tentar a árvore ARIA (role + nome en/pt) e depois o atalho de teclado definido para ele, registrar a estratégia usada e só falhar com `element_not_found` quando todas falham.
+AC20: WHEN `azam-images-bridge map [--dump <dir>] [--create-image] [--attach <png>] [--open <url>]` roda no perfil logado THE SYSTEM SHALL imprimir JSON com cada elemento, estratégia que achou, seletor/nome e visibilidade, sem enviar prompt.
+
+Riscos: suspensão da conta (aceito; ledger ≤10 gerações); DOM do chatgpt.com muda (mapa + fallback ARIA/teclado + artefatos + `map`); envio duplicado ao reenviar (regra de AC2: nunca reenviar após sinal de envio); OTLP: dois providers rustls causam pânico (A8, teste https); binário maior (teto +3 MB); filho MCP sem `XDG_RUNTIME_DIR`/D-Bus impede `systemctl --user` (erro explícito; unit já `enable --now`); esforço Alta alonga geração (live com `timeout_seconds` 480); artefatos com dados da conta (0600, retenção 50).
+Rollback: binário anterior guardado em `~/.local/share/azam-images-bridge/bin/azam-images-bridge.v0.1.0` (copiar de volta) e tag `v0.1.0`; `git revert` do merge; restaurar `mcp.json.bak-2026-11-25-sota`; remover `~/.nycode/agent/skills/azam-images/`; `~/.local/state/azam-images-bridge/` pode ser apagado sem efeito.
+
+Donos por arquivo (sequência serializa sobreposições)
+- `src/chatgpt/flow.rs`: 2 → 4 → 5 → 7 → 11; `src/mcp.rs`: 4 → 5 → 11 → 12; `src/chatgpt/compose.rs`: 2 → 7 → 9 → 11; `src/chatgpt/selectors.rs`: 2 → 7 → 11; `src/config.rs`: 6 → 11; `src/main.rs`: 2 → 3 → 5 → 7 → 12; `tests/common/mod.rs`: 2 → 5 → 13; `tests/fixtures/fake-chatgpt.html`: 7 → 9 → 13; `tests/contract/*`: 2 → 5 → 9 → 13.
+
+## Fase 0 — Base (saída: branch, layout novo, binário antigo guardado)
+
+1. Registro /docs, branch, tag e backup
+- agente: main thread.
+- ação: `docs/2026-11-25-sota-bridge.md` (plano, Progresso, Surpresas, Decisões, Resultados, ledger live 0/10, tabela de donos); tag `v0.1.0` no `main`; branch `feat/sota-bridge`; copiar o binário instalado para `bin/azam-images-bridge.v0.1.0`; medir tamanho do binário v0.1.0.
+- after: —
+- AC: AC17
+- check: `git -C ~/source/azam-images-bridge branch --show-current` = `feat/sota-bridge` e `ls -l ~/.local/share/azam-images-bridge/bin/`.
+- feito: registro, tag, branch e backup existem.
+
+2. Reorganizar módulos e testes por domínio
+- agente: swarm-worker (Sonnet, high); refactor sem mudança de comportamento.
+- arquivos: mover `src/browser/{flow,compose,selectors,download}.rs` → `src/chatgpt/`; `src/chatgpt/mod.rs`; `src/browser/mod.rs` (`cdp()`, `url` `pub(crate)`); `src/main.rs`, `src/probe.rs` (imports); `tests/mcp_contract.rs` → `tests/contract/{main.rs,basic.rs}`; `tests/common/mod.rs`.
+- after: 1
+- AC: AC5
+- check: `cargo test --locked` (testes sem Chrome) verde e `DISPLAY=:94 cargo test --locked -- --ignored --skip live_` com o mesmo número de casos de antes; structure.py na cópia sem `target/` = `findings: []`.
+- feito: mesmos testes verdes, layout de A5 parcial.
+
+## Fase 1 — Observabilidade e robustez (saída: todo erro deixa trace e artefato)
+
+3. Telemetria base: logs, calls.jsonl e OTLP
+- agente: swarm-worker (Sonnet, high); antes, `research-scout` (high) para versões estáveis compatíveis de tracing-appender, opentelemetry/opentelemetry_sdk/opentelemetry-otlp (http-proto, reqwest rustls sem provider), tracing-opentelemetry, uuid v7.
+- arquivos: `src/telemetry/{mod.rs,calls.rs,otel.rs}`, `src/main.rs`, `Cargo.toml`, `Cargo.lock`.
+- ação: subscriber = stderr texto + JSON diário (A6) + camada OTel por D3 (feature `otel` default, provider ring por A8, batch com runtime tokio, flush com timeout de 5 s no fim do `serve`); writer de `calls.jsonl`; hook de pânico grava linha-resumo; funções puras de retenção.
+- after: 2
+- AC: AC5, AC7
+- check: `cargo check --all-features`; unit tests de linha-resumo, retenção e gatilho OTLP por env; tamanho do release ≤ v0.1.0 + 3 MB.
+- feito: telemetria inicializa; nenhum socket sem env.
+
+4. Instrumentar fluxo, eventos CDP e artefatos
+- agente: swarm-worker (Sonnet, high).
+- arquivos: `src/browser/cdp.rs` (barramento de eventos: mensagens sem `id` vão a um broadcast; `Log.enable`/`Runtime.enable`), `src/telemetry/artifacts.rs`, `src/chatgpt/flow.rs`, `src/mcp.rs`.
+- ação: span raiz por chamada (atributos de AC7, `call_id`, traceparent de `_meta`); span por `step` da lista fechada; `error.kind` tipado (enum) no lugar de `String` nos retornos do fluxo; em erro com página viva capturar AC6 antes do `close()` com orçamento de 5 s fora do deadline; dirs 0700, arquivos 0600, retenção 50.
+- after: 3
+- AC: AC5, AC6, AC7
+- check: `cargo check`; unit tests de classificação `error.kind` e de nome/permissão do diretório de artefato.
+- feito: cada etapa emite span e cada falha com página gera artefato.
+
+5. Cancelamento e SIGTERM limpos
+- agente: swarm-worker (Sonnet, high).
+- arquivos: `src/mcp.rs` (extrair `CancellationToken` via `FromContextPart`; `tokio::select!` entre `run` e `ct.cancelled()`; guard síncrono grava `cancelled`), `src/main.rs` (SIGTERM/SIGINT no `serve` fecham sessão ativa e liberam lock), `src/browser/mod.rs`, `tests/common/mod.rs` (helper `notifications/cancelled`), `tests/contract/cancel.rs`.
+- after: 4
+- AC: AC15
+- check: `DISPLAY=:94 cargo test --test contract -- --ignored cancel` verde: após cancel, nenhum Chrome no perfil temporário, lock livre, linha `cancelled` em `calls.jsonl`; mesmo para SIGTERM.
+- feito: cancelamento e sinal não deixam Chrome órfão.
+
+6. Xvfb dedicado obrigatório
+- agente: swarm-worker (Sonnet, high).
+- arquivos: `src/browser/xvfb.rs`, `src/browser/process.rs`, `src/config.rs`, `infra/azam-images-bridge-xvfb.service`, `scripts/install.sh`.
+- ação: `AZAM_IMAGES_DISPLAY` (padrão `:94`), `AZAM_IMAGES_XVFB_WAIT` (padrão 10 s), diretório de socket e comando de start injetáveis para teste; `connect()` no socket UNIX; auto-start (`systemctl --user start …`) só para `:94`, com erro que cita `XDG_RUNTIME_DIR`/D-Bus quando faltam; `serve`, `map` e `bridge_status` usam o display dedicado, `login` o do desktop.
+- after: 2
+- AC: AC3, AC4
+- check: unit tests: socket inexistente + start falso → `xvfb_unavailable` em <1 s com wait curto; DISPLAY herdado `:0` → `Command::get_envs()` com `:94`; `bash -n scripts/install.sh`.
+- feito: nenhum caminho do `serve` lança Chrome fora do display dedicado.
+
+7. Mapa de elementos com fallback ARIA e teclado
+- agente: swarm-worker (Sonnet, high).
+- arquivos: `src/chatgpt/selectors.rs` (registro: elemento → [css…], [role, nomes en/pt], atalho de teclado opcional), `src/browser/ax.rs` (`Accessibility.queryAXTree`/`getPartialAXTree` → `DOM.getBoxModel` → ponto de clique), `src/chatgpt/{flow.rs,compose.rs}` (todas as buscas passam pelo registro e registram estratégia), `src/probe.rs` → `src/map.rs` com subcomando `map` (AC20; `probe` vira alias), `src/main.rs`, `tests/probe_cli.rs`, `tests/fixtures/fake-chatgpt.html` (modo `noaria`/`nocss` para provar cada estratégia), `docs/chatgpt-element-map.md`.
+- after: 5, 6
+- AC: AC19, AC20
+- check: unit tests da ordem de estratégias; `DISPLAY=:94 cargo test --test probe_cli -- --ignored` com fixture onde o CSS primário some e o elemento é achado por ARIA.
+- feito: os 15 elementos do glossário estão no registro com ≥2 estratégias cada (send: css, aria, Enter).
+
+## Fase 2 — Diagnóstico e correção (saída: bug coberto por teste vermelho→verde)
+
+8. Mapear UI real e reproduzir o erro do composer
+- agente: main thread (decide a causa).
+- ação: `scripts/install.sh` da branch; `azam-images-bridge map --dump /tmp/azam-map --create-image` no perfil real (0 gerações) e `map --open <chat existente>`; registrar estratégias vencedoras e lacunas em `docs/chatgpt-element-map.md`; depois 2 gerações live com os prompts longos reais (eagle 15:18, deer 20:30, `timeout_seconds` 480); ler artefatos e registrar a causa observada (Surpresas) e o ledger (2/10).
+- after: 7
+- AC: AC1, AC2, AC20
+- check: JSON do `map` salvo em `docs/evidence/sota/`; artefato com screenshot e estado do Send por falha, ou nota "não reproduziu" com os 2 sucessos.
+- feito: mapa real versionado; causa com evidência ou hipótese marcada.
+
+9. Corrigir envio do composer (TDD)
+- agente: swarm-worker (Sonnet, high); skill `tdd`.
+- arquivos: `src/chatgpt/compose.rs` (função pura `classify_submit(signals) -> Confirmed | Err(kind)`), `tests/fixtures/fake-chatgpt.html` (modos `senddisabled`, `ignoreclick` — Enter funciona, clique não —, `slowclear` — envia mas esvazia após 12 s), `tests/contract/send.rs`.
+- ação: commit vermelho (testes unit de `classify_submit` + 3 casos de fixture, diferentes do `stuck` existente) antes do commit verde; fix: esperar Send habilitado (≤5 s), clique confiável, Enter de fallback só se nenhum sinal de envio apareceu, confirmação por qualquer sinal de AC1 por até 20 s, nunca reenviar após sinal (AC2). Se a tarefa 8 não reproduziu, o fix segue pelos sinais sem gastar mais geração.
+- after: 8
+- AC: AC1, AC2
+- check: `cargo test --locked classify_submit` e `DISPLAY=:94 cargo test --test contract -- --ignored send` vermelhos no commit vermelho e verdes no verde (saídas no /docs).
+- feito: vermelho e verde registrados; AC1 "gera imagem" fica para o live da tarefa 15.
+
+## Fase 3 — Opções e tools (saída: contrato novo verde no fixture)
+
+10. Opções do generate_image e esforço Alta
+- agente: swarm-worker (Sonnet, high).
+- arquivos: `src/chatgpt/{attach.rs,options.rs,flow.rs,compose.rs,selectors.rs,download.rs}`, `src/config.rs`, `src/mcp.rs`.
+- ação: passo `reasoning` antes de digitar (ordem conforme `docs/chatgpt-element-map.md`: depois de Create image se o controle existir nesse modo), clique confiável, confirma rótulo Alta/High, ausente → `unavailable` (AC18); params `reference_images`, `aspect_ratio` (`1:1,2:3,3:2,3:4,4:3,9:16,16:9,21:9`), `transparent_background`, `conversation_url`, `output_dir`, `filename` validados antes do Chrome (A4, AC10, AC13); anexo por `DOM.setFileInputFiles` no `file_input` do mapa e espera dos previews; sufixo de prompt em inglês para proporção/transparência; conversa existente compara `src`/ids antes e depois após hidratação estável; `create_new` com sufixos; dimensões lidas do cabeçalho PNG/JPEG/WebP.
+- after: 9
+- AC: AC9, AC10, AC11, AC12, AC13, AC18
+- check: `cargo check`; unit tests de validação, sufixo, nomes sem colisão, dimensões e decisão `reasoning_effort`.
+- feito: todos os params passam no fixture.
+
+11. structuredContent, bridge_status e report
+- agente: swarm-worker (Sonnet, high).
+- arquivos: `src/mcp.rs` (`#[tool(output_schema)]`, tool `bridge_status` com `check_ui`), `src/telemetry/{calls.rs,report.rs}`, `src/main.rs` (subcomando `report --since`), `instructions` do servidor reescritas com as opções.
+- after: 10
+- AC: AC8, AC14, AC16
+- check: unit tests de nearest-rank, gramática `--since`, agregação por estratégia e do JSON estruturado contra o schema.
+- feito: `tools/list` mostra 2 tools com schemas.
+
+12. Testes de fixture e contrato
+- agente: test-author (Sonnet, high).
+- arquivos: `tests/fixtures/fake-chatgpt.html` (upload com spinner, conversa existente, controle de esforço presente/ausente, transparente), `tests/contract/{options.rs,status.rs,otel.rs,artifacts.rs}`, `tests/report_cli.rs`, `tests/common/mod.rs` (`XDG_STATE_HOME` e `AZAM_IMAGES_DISPLAY` em tempdir/`:94`).
+- ação: casos AC2, AC4–AC16, AC18–AC20 sem conta real; OTLP contra receptor HTTP fake em 127.0.0.1 com `opentelemetry-proto` como dev-dependency (decodifica span e atributos); negativo: receptor configurado só via variável não-OTLP → 0 conexões.
+- after: 11
+- AC: AC2, AC4, AC5, AC6, AC7, AC8, AC9, AC10, AC12, AC13, AC14, AC15, AC16, AC18, AC19, AC20
+- check: `DISPLAY=:94 cargo test --locked -- --include-ignored --skip live_ --test-threads=1` verde; `wc -l` de cada arquivo ≤800.
+- feito: suíte de fixture verde antes do gate.
+
+## Fase 4 — Harness (saída: skill e mcp.json)
+
+13. Skill azam-images e registro no nycode
+- agente: main thread (harness, regra harness-economy).
+- arquivos: `~/.nycode/agent/skills/azam-images/SKILL.md` (quando usar, prompt bom, cada opção, iterar com `conversation_url`, referência para consistência, `bridge_status`/`report`/`map`/artefatos, limites, ToS, sob demanda sem loop), `~/.nycode/agent/mcp.json` (descrição nova; backup `mcp.json.bak-2026-11-25-sota`), `README.md` do repo (tools, envs novas, observabilidade, rollback).
+- after: 11
+- AC: AC17
+- check: `python3 ~/.nycode/agent/bin/checks/check-instructions.py`; `jq . ~/.nycode/agent/mcp.json`; `grep -c` de cada parâmetro, `bridge_status`, `report`, `map`, `ToS` na skill (todos ≥1); custo (1 descrição de skill) no /docs.
+- feito: skill visível, JSON válido.
+
+## Fase 5 — Gate, live e entrega (saída: PLAN_REVIEW complete e merge)
+
+14. Gate final único
+- agente: gate-runner (Sonnet, high).
+- comandos em `~/source/azam-images-bridge`: `scripts/install.sh`; `cargo fmt --check`; `cargo clippy --all-targets --all-features --locked -- -D warnings`; `cargo test --locked`; `DISPLAY=:94 cargo llvm-cov --locked --all-features --json --summary-only -- --include-ignored --skip live_ --test-threads=1` + script que falha se algum arquivo tiver <80% de linhas; `shellcheck scripts/install.sh`; `systemd-analyze --user verify infra/*.service`; structure.py na cópia sem `target/`; `cargo audit` (sem rede → NOT RUN com motivo); tamanho do release ≤ v0.1.0 + 3 MB.
+- live (ledger: até 8 restantes; toda tentativa que envia conta; rerun só da reserva; esgotou → parcial): `cargo test --locked live_ -- --ignored --test-threads=1` com `timeout_seconds` 480 e `#[serial]`: prompt longo; referência (devolve `chat_url`); continuação nesse `chat_url`; proporção 16:9 + transparente (4 gerações); `map` no perfil real (0); E2E `nycode -p --no-session` ×3: prompt longo eagle, `output_dir` /tmp/azam-e2e, `bridge_status check_ui:true` (2 gerações); `report --since 3h` lista as chamadas com `reasoning_effort`; `pgrep -af azam-images-bridge/chrome-profile` vazio; nenhum Chrome do perfil azam no display do desktop (`xdotool` em `:0`, senão NOT RUN).
+- after: 12, 13
+- AC: AC1, AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC15, AC16, AC17, AC18, AC19, AC20
+- check: todos exit 0; saídas em `docs/evidence/sota/`; ledger ≤10.
+- feito: evidência no /docs; falhas corrigidas, só checks falhos rerodados, gate final na head.
+
+15. Revisão do plano executado
+- agente: plan-reviewer (Sonnet, high); lacunas voltam aos workers (máx. 2 rodadas).
+- after: 14
+- AC: AC17
+- check: `PLAN_REVIEW: complete`.
+- feito: veredito complete após a última edição.
+
+16. Entrega e captura no IA-Brain
+- agente: git-delivery (commit, push, PR, merge squash no repo privado sob D5) e main thread para `capture.py` (causa do erro do composer, fallback ARIA via CDP, Xvfb obrigatório, cancelamento rmcp não dropa o future).
+- after: 15
+- AC: AC17
+- check: `gh pr view --json state` = MERGED; `git status` limpo; binário instalado da head mergeada; nota capturada ou "nada novo".
+- feito: main sincronizado e entregue.
+## Progresso
+- [x] 1. Registro /docs, branch, tag e backup
+- [ ] 2. Reorganizar módulos e testes por domínio
+- [ ] 3. Telemetria base: logs, calls.jsonl e OTLP
+- [ ] 4. Instrumentar fluxo, eventos CDP e artefatos
+- [ ] 5. Cancelamento e SIGTERM limpos
+- [ ] 6. Xvfb dedicado obrigatório
+- [ ] 7. Mapa de elementos com fallback ARIA e teclado
+- [ ] 8. Mapear UI real e reproduzir o erro do composer
+- [ ] 9. Corrigir envio do composer (TDD)
+- [ ] 10. Opções do generate_image e esforço Alta
+- [ ] 11. structuredContent, bridge_status e report
+- [ ] 12. Testes de fixture e contrato
+- [ ] 13. Skill azam-images e registro no nycode
+- [ ] 14. Gate final único
+- [ ] 15. Revisão do plano executado
+- [ ] 16. Entrega e captura no IA-Brain
+
+## Ledger live (D4: máx. 10 gerações)
+| # | tarefa | prompt/caso | resultado |
+|---|---|---|---|
+| — | — | — | 0/10 usadas |
+
+## Surpresas
+
+## Decisões
+
+## Resultados
+- Tarefa 1 (2026-11-25): tag `v0.1.0` em `722ea5e`; branch `feat/sota-bridge`; binário v0.1.0 copiado para `~/.local/share/azam-images-bridge/bin/azam-images-bridge.v0.1.0` (3.420.440 bytes, sha256 `26f883bc8ab16460e3025a21a01a92bd1ffa50b8183ef31a0592760d07813312`). Teto de binário (A8): 3.420.440 + 3 MB = 6.566.168 bytes.
