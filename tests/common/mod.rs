@@ -101,7 +101,10 @@ impl McpClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         match home {
-            Some(home) => command.env("AZAM_IMAGES_HOME", home),
+            // State (calls.jsonl, logs, artifacts) stays inside the temp home.
+            Some(home) => command
+                .env("AZAM_IMAGES_HOME", home)
+                .env("XDG_STATE_HOME", home.join("state")),
             None => command.env_remove("AZAM_IMAGES_HOME"),
         };
         match url {
@@ -153,12 +156,23 @@ impl McpClient {
         self.send(&json!({"jsonrpc": "2.0", "method": method}));
     }
 
-    /// Sends a request and reads until its response, collecting progress notifications. The
-    /// `result` of a JSON-RPC error response is the whole `error` object under key `error`.
-    pub fn request(&mut self, method: &str, params: Value, wait: Duration) -> CallOutcome {
+    /// Sends a request without waiting; returns its id.
+    pub fn begin(&mut self, method: &str, params: Value) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        id
+    }
+
+    /// Sends a request and reads until its response, collecting progress notifications. The
+    /// `result` of a JSON-RPC error response is the whole `error` object under key `error`.
+    pub fn request(&mut self, method: &str, params: Value, wait: Duration) -> CallOutcome {
+        let id = self.begin(method, params);
+        self.finish(id, method, wait)
+    }
+
+    /// Reads until the response to request `id`.
+    pub fn finish(&mut self, id: u64, method: &str, wait: Duration) -> CallOutcome {
         let end = Instant::now() + wait;
         let mut progress = Vec::new();
         loop {
@@ -273,6 +287,20 @@ pub fn assert_no_process_with(needle: &str) {
         );
         thread::sleep(Duration::from_millis(250));
     }
+}
+
+/// State dir of a server started with `home` (see `McpClient::spawn`).
+pub fn state_dir_of(home: &Path) -> PathBuf {
+    home.join("state/azam-images-bridge")
+}
+
+/// Parsed lines of `calls.jsonl` (empty when absent).
+pub fn call_lines(home: &Path) -> Vec<Value> {
+    fs::read_to_string(state_dir_of(home).join("calls.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
 }
 
 /// Regular files directly under `dir` (empty when it does not exist), skipping dotfiles.

@@ -4,9 +4,13 @@
 
 use super::{download::SavedImage, selectors, Generated, LOGIN_REQUIRED};
 use crate::browser::BrowserSession;
+use crate::telemetry::{
+    artifacts,
+    error::{ErrorKind, FlowError},
+};
 use serde::Deserialize;
 use serde_json::Value;
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 use tokio::time::{sleep, timeout_at, Instant};
 use tracing::{info, warn};
 
@@ -99,18 +103,27 @@ impl BrowserSession {
     /// Runs the whole flow in a fresh Chrome and always closes it. `deadline` bounds every
     /// step (the caller's lock wait is already counted); `timeout` only feeds the error text.
     /// The caller holds the profile lock. `progress` receives a short status text per step.
+    /// `artifacts` = (call id, state dir): on a failure with a live page, the artifacts are
+    /// captured (own 5 s budget) after the flow stopped and before Chrome closes.
     pub async fn generate(
         &mut self,
         prompt: &str,
         deadline: Instant,
         timeout: Duration,
         progress: impl Fn(&str),
-    ) -> Result<Generated, String> {
-        let result = match timeout_at(deadline, self.generate_inner(prompt, &progress)).await {
+        artifacts: Option<(&str, &Path)>,
+    ) -> Result<Generated, FlowError> {
+        let mut result = match timeout_at(deadline, self.generate_inner(prompt, &progress)).await {
             Ok(result) => result,
-            Err(_) => Err(timeout_message(timeout)),
+            Err(_) => Err(FlowError::new(ErrorKind::Timeout, timeout_message(timeout))),
         };
-        self.close();
+        if let (Err(error), Some((call_id, state_dir))) = (&mut result, artifacts) {
+            if error.kind.has_page() {
+                error.artifact = artifacts::capture(self, call_id, state_dir).await;
+            }
+        }
+        let steps = self.steps.clone();
+        steps.time("close", || self.close());
         result
     }
 
@@ -118,18 +131,21 @@ impl BrowserSession {
         &mut self,
         prompt: &str,
         progress: &impl Fn(&str),
-    ) -> Result<Generated, String> {
+    ) -> Result<Generated, FlowError> {
+        let steps = self.steps.clone();
         progress("abrindo o Chrome…");
         self.start().await?;
         progress("abrindo o ChatGPT…");
-        self.require_login().await?;
-        self.ensure_new_chat().await?;
-        self.ensure_chat_mode().await?;
+        steps.run("login_check", self.require_login()).await?;
+        steps.run("new_chat", self.ensure_new_chat()).await?;
+        steps.run("chat_mode", self.ensure_chat_mode()).await?;
         progress("escolhendo Create image…");
-        self.choose_create_image().await?;
+        steps
+            .run("create_image", self.choose_create_image())
+            .await?;
         progress("enviando o prompt…");
         self.submit(prompt).await?;
-        let chat_url = self.wait_generation(progress).await?;
+        let chat_url = steps.run("wait", self.wait_generation(progress)).await?;
         progress("baixando as imagens…");
         let images: Vec<SavedImage> = self.download_images().await?;
         info!(count = images.len(), "images saved");
@@ -137,7 +153,7 @@ impl BrowserSession {
     }
 
     /// Not logged in (or a challenge page) → `LOGIN_REQUIRED`, before typing anything.
-    async fn require_login(&self) -> Result<(), String> {
+    async fn require_login(&self) -> Result<(), FlowError> {
         let deadline = Instant::now() + LOGIN_WAIT;
         let mut prompts = 0;
         loop {
@@ -147,7 +163,7 @@ impl BrowserSession {
             }
             prompts = if state.login_prompt { prompts + 1 } else { 0 };
             if prompts >= LOGIN_PROMPT_POLLS || Instant::now() >= deadline {
-                return Err(LOGIN_REQUIRED.to_owned());
+                return Err(FlowError::new(ErrorKind::LoginRequired, LOGIN_REQUIRED));
             }
             sleep(LOGIN_POLL).await;
         }
@@ -180,7 +196,7 @@ impl BrowserSession {
     }
 
     /// `+` → "Create image" (trusted clicks), then the pill must show in the composer.
-    async fn choose_create_image(&self) -> Result<(), String> {
+    async fn choose_create_image(&self) -> Result<(), FlowError> {
         for attempt in 1..=CREATE_IMAGE_ATTEMPTS {
             self.click_when_found(
                 selectors::PLUS_SELECTOR,
@@ -197,7 +213,7 @@ impl BrowserSession {
                 .await
             {
                 Ok(()) => break,
-                Err(error) if attempt == CREATE_IMAGE_ATTEMPTS => return Err(error),
+                Err(error) if attempt == CREATE_IMAGE_ATTEMPTS => return Err(error.into()),
                 Err(error) => warn!(%error, "the + menu did not open; clicking + again"),
             }
         }
@@ -208,9 +224,12 @@ impl BrowserSession {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                return Err(format!(
-                    "seletor `{}` não encontrado: o modo imagem não ativou",
-                    selectors::CREATE_IMAGE_PILL
+                return Err(FlowError::new(
+                    ErrorKind::ElementNotFound,
+                    format!(
+                        "seletor `{}` não encontrado: o modo imagem não ativou",
+                        selectors::CREATE_IMAGE_PILL
+                    ),
                 ));
             }
             sleep(Duration::from_millis(250)).await;
@@ -219,7 +238,7 @@ impl BrowserSession {
 
     /// Polls once per second until the generation ends; returns the chat URL. The overall
     /// deadline is enforced by the caller (`generate`).
-    async fn wait_generation(&self, progress: &impl Fn(&str)) -> Result<String, String> {
+    async fn wait_generation(&self, progress: &impl Fn(&str)) -> Result<String, FlowError> {
         let cdp = self.cdp()?;
         let sent = Instant::now();
         let mut tracker = EndTracker::default();
@@ -232,7 +251,7 @@ impl BrowserSession {
                 Err(error) => {
                     errors += 1;
                     if errors >= MAX_POLL_ERRORS {
-                        return Err(error);
+                        return Err(error.into());
                     }
                     continue;
                 }
@@ -245,7 +264,10 @@ impl BrowserSession {
                 Outcome::Done => return Ok(state.url),
                 Outcome::NoImage => {
                     let text = self.evaluate(selectors::MAIN_TEXT_SCRIPT).await?;
-                    return Err(refusal_message(text.as_str().unwrap_or_default()));
+                    return Err(FlowError::new(
+                        ErrorKind::NoImage,
+                        refusal_message(text.as_str().unwrap_or_default()),
+                    ));
                 }
             }
         }

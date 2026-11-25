@@ -5,20 +5,29 @@ use crate::{
     browser::{lock_profile, BrowserSession},
     chatgpt::Generated,
     config::{self, Config, Paths, MAX_IMAGE_BYTES},
+    telemetry::{
+        artifacts::with_call_suffix,
+        calls::{new_call_id, state_dir},
+        error::{ErrorKind, FlowError},
+        trace::{root_span, CallGuard, StepRecorder},
+    },
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{
         CallToolResult, ContentBlock, Implementation, ProgressNotificationParam, ProgressToken,
-        RequestMetaObject, ServerCapabilities, ServerConfig,
+        ServerCapabilities, ServerConfig,
     },
-    schemars, tool, tool_handler, tool_router,
+    schemars,
+    service::RequestContext,
+    tool, tool_handler, tool_router,
     transport::stdio,
     Peer, RoleServer, ServerHandler, ServiceExt,
 };
 use serde::Deserialize;
 use std::{
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -26,6 +35,7 @@ use tokio::{
     task::JoinHandle,
     time::{sleep, Instant},
 };
+use tracing::Instrument;
 
 /// Progress notifications go out at least this often while a call runs (AC6).
 const PROGRESS_EVERY: Duration = Duration::from_secs(10);
@@ -47,6 +57,7 @@ pub struct GenerateImageArgs {
 pub struct Bridge {
     config: Arc<Config>,
     paths: Arc<Paths>,
+    state_dir: Option<PathBuf>,
 }
 
 /// Sends a progress notification every `PROGRESS_EVERY` with the latest status text; stops
@@ -123,6 +134,7 @@ impl Bridge {
         Self {
             config: Arc::new(config),
             paths: Arc::new(paths),
+            state_dir: state_dir().ok(),
         }
     }
 
@@ -133,7 +145,9 @@ impl Bridge {
         prompt: &str,
         timeout: Duration,
         status: &Mutex<String>,
-    ) -> Result<Generated, String> {
+        steps: &StepRecorder,
+        call_id: &str,
+    ) -> Result<Generated, FlowError> {
         let set_status = |text: &str| {
             if let Ok(mut current) = status.lock() {
                 *current = text.to_owned();
@@ -141,11 +155,35 @@ impl Bridge {
         };
         let deadline = Instant::now() + timeout;
         set_status("esperando o perfil do Chrome…");
-        let _lock = lock_profile(&self.paths, deadline).await?;
-        let mut session = BrowserSession::new(&self.config, &self.paths);
+        let _lock = steps
+            .run("lock", lock_profile(&self.paths, deadline))
+            .await?;
+        let mut session = BrowserSession::new(&self.config, &self.paths).with_steps(steps.clone());
+        let artifacts = self.state_dir.as_deref().map(|dir| (call_id, dir));
         session
-            .generate(prompt, deadline, timeout, set_status)
+            .generate(prompt, deadline, timeout, set_status, artifacts)
             .await
+    }
+
+    /// Validates, then runs the work.
+    async fn call(
+        &self,
+        ctx: &RequestContext<RoleServer>,
+        args: &GenerateImageArgs,
+        call_id: &str,
+        steps: &StepRecorder,
+    ) -> Result<Generated, FlowError> {
+        let (prompt, timeout) = steps
+            .time("validate", || {
+                config::validate_request(&args.prompt, args.timeout_seconds)
+            })
+            .map_err(|message| FlowError::new(ErrorKind::Validation, message))?;
+        let status = Arc::new(Mutex::new(String::new()));
+        let _heartbeat = ctx
+            .meta
+            .get_progress_token()
+            .map(|token| Heartbeat::start(ctx.peer.clone(), token, Arc::clone(&status)));
+        self.run(&prompt, timeout, &status, steps, call_id).await
     }
 }
 
@@ -157,21 +195,38 @@ impl Bridge {
     async fn generate_image(
         &self,
         Parameters(args): Parameters<GenerateImageArgs>,
-        meta: RequestMetaObject,
-        peer: Peer<RoleServer>,
+        ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        // Validation precedes any Chrome launch (AC7).
-        let (prompt, timeout) = match config::validate_request(&args.prompt, args.timeout_seconds) {
-            Ok(request) => request,
-            Err(message) => return tool_error(message),
-        };
-        let status = Arc::new(Mutex::new(String::new()));
-        let _heartbeat = meta
-            .get_progress_token()
-            .map(|token| Heartbeat::start(peer, token, Arc::clone(&status)));
-        match self.run(&prompt, timeout, &status).await {
-            Ok(generated) => success_result(&generated),
-            Err(message) => tool_error(message),
+        let call_id = new_call_id();
+        let span = root_span(
+            "generate_image",
+            &ctx.id.to_string(),
+            &call_id,
+            ctx.meta.get_traceparent(),
+            ctx.meta.get_tracestate(),
+        );
+        let mut guard = CallGuard::new(&call_id, &span, &args.prompt, self.state_dir.clone());
+        let steps = guard.steps();
+        let result = self
+            .call(&ctx, &args, &call_id, &steps)
+            .instrument(span.clone())
+            .await;
+        match result {
+            Ok(generated) => {
+                guard.finish(None, generated.images.len());
+                span.record("outcome", "ok");
+                success_result(&generated)
+            }
+            Err(error) => {
+                guard.finish(Some(error.kind), 0);
+                span.record("outcome", error.kind.as_str());
+                span.record("error.type", error.kind.as_str());
+                tool_error(with_call_suffix(
+                    &error.message,
+                    &call_id,
+                    error.artifact.as_deref(),
+                ))
+            }
         }
     }
 }

@@ -2,6 +2,7 @@
 
 use super::selectors;
 use crate::browser::{ensure_private_dir, BrowserSession};
+use crate::telemetry::error::{ErrorKind, FlowError};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
 use std::{
@@ -98,38 +99,55 @@ pub(super) fn save_all(
 }
 
 impl BrowserSession {
-    /// Downloads every generated image through the page, then saves them in `out/`.
-    pub(super) async fn download_images(&self) -> Result<Vec<SavedImage>, String> {
+    /// Downloads every generated image through the page (step `download`), then saves them
+    /// in `out/` (step `save`).
+    pub(super) async fn download_images(&self) -> Result<Vec<SavedImage>, FlowError> {
+        let steps = self.steps.clone();
+        let raw = steps.run("download", self.fetch_images()).await?;
+        let utc_ms = jiff::Timestamp::now().as_millisecond();
+        steps
+            .time("save", || {
+                save_all(&self.paths.out_dir, utc_ms, std::process::id(), raw)
+            })
+            .map_err(FlowError::from)
+    }
+
+    async fn fetch_images(&self) -> Result<Vec<Vec<u8>>, FlowError> {
         let value = self.evaluate(&selectors::generated_images_script()).await?;
         let sources: Vec<String> = serde_json::from_value(value)
             .map_err(|error| format!("Could not read the generated images: {error}"))?;
         if sources.is_empty() {
-            return Err(format!(
-                "seletor `{}` não encontrado: nenhuma imagem pronta para baixar",
-                selectors::GALLERY_IMAGE_SELECTOR
+            return Err(FlowError::new(
+                ErrorKind::NoImage,
+                format!(
+                    "seletor `{}` não encontrado: nenhuma imagem pronta para baixar",
+                    selectors::GALLERY_IMAGE_SELECTOR
+                ),
             ));
         }
+        let invalid = |message: String| FlowError::new(ErrorKind::DownloadInvalid, message);
         let mut raw = Vec::with_capacity(sources.len());
         for (index, source) in sources.iter().enumerate() {
             let encoded = self
                 .evaluate(&selectors::fetch_image_script(source))
                 .await
-                .map_err(|error| format!("falha ao baixar a imagem {}: {error}", index + 1))?;
+                .map_err(|error| {
+                    invalid(format!("falha ao baixar a imagem {}: {error}", index + 1))
+                })?;
             let Value::String(encoded) = encoded else {
-                return Err(format!(
+                return Err(invalid(format!(
                     "falha ao baixar a imagem {}: resposta vazia",
                     index + 1
-                ));
+                )));
             };
             raw.push(STANDARD.decode(encoded).map_err(|error| {
-                format!(
+                invalid(format!(
                     "falha ao baixar a imagem {}: base64 inválido ({error})",
                     index + 1
-                )
+                ))
             })?);
         }
-        let utc_ms = jiff::Timestamp::now().as_millisecond();
-        save_all(&self.paths.out_dir, utc_ms, std::process::id(), raw)
+        Ok(raw)
     }
 }
 

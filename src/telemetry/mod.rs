@@ -1,11 +1,14 @@
 //! Logging and tracing setup: stderr text, daily JSON file, optional OTLP.
 //! stdout is never touched (it carries the MCP protocol in `serve`).
 
-// Call-summary API is wired into the flow in task 4.
+pub mod artifacts;
+// `state_dir_from` etc. are used by the report subcommand (later task).
 #[allow(dead_code)]
 pub mod calls;
+pub mod error;
 #[cfg(feature = "otel")]
 mod otel;
+pub mod trace;
 
 use std::{os::unix::fs::DirBuilderExt, path::Path, time::Duration};
 use tracing_appender::{non_blocking::WorkerGuard, rolling};
@@ -34,7 +37,7 @@ fn filter() -> EnvFilter {
         .unwrap_or_else(|_| EnvFilter::new("azam_images_bridge=info,warn"))
 }
 
-fn private_dir(path: &Path) -> std::io::Result<()> {
+pub(crate) fn private_dir(path: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

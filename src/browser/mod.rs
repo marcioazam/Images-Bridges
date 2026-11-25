@@ -6,6 +6,10 @@ pub use process::{ensure_private_dir, lock_profile, run_login};
 
 use crate::chatgpt::selectors;
 use crate::config::{Config, Paths};
+use crate::telemetry::{
+    error::{ErrorKind, FlowError},
+    trace::StepRecorder,
+};
 use cdp::CdpClient;
 use process::{
     launch_browser, reserve_port, sweep_profile, terminate_process_group, wait_for_json,
@@ -47,6 +51,8 @@ pub struct BrowserSession {
     xvfb_wait: Duration,
     child: Option<Child>,
     cdp: Option<CdpClient>,
+    /// Per-step durations of the call this session serves (shared with the call guard).
+    pub(crate) steps: StepRecorder,
 }
 
 impl BrowserSession {
@@ -59,12 +65,18 @@ impl BrowserSession {
             xvfb_wait: config.xvfb_wait,
             child: None,
             cdp: None,
+            steps: StepRecorder::default(),
         }
     }
 
+    pub fn with_steps(mut self, steps: StepRecorder) -> Self {
+        self.steps = steps;
+        self
+    }
+
     /// Launches Chrome, attaches to its page and loads the configured URL; on failure the
-    /// browser is closed before the error returns.
-    pub async fn start(&mut self) -> Result<(), String> {
+    /// browser is closed before the error returns. Steps: xvfb, chrome_start, page_load.
+    pub async fn start(&mut self) -> Result<(), FlowError> {
         let result = self.start_inner().await;
         if result.is_err() {
             self.close();
@@ -72,11 +84,15 @@ impl BrowserSession {
         result
     }
 
-    async fn start_inner(&mut self) -> Result<(), String> {
+    async fn start_inner(&mut self) -> Result<(), FlowError> {
+        let steps = self.steps.clone();
         if !self.executable.is_file() {
-            return Err(format!(
-                "Browser executable not found: {}",
-                self.executable.display()
+            return Err(FlowError::new(
+                ErrorKind::ChromeStart,
+                format!(
+                    "Browser executable not found: {}",
+                    self.executable.display()
+                ),
             ));
         }
         let stale = sweep_profile(&self.paths.chrome_profile);
@@ -86,13 +102,31 @@ impl BrowserSession {
                 "killed a browser left on the profile before launching"
             );
         }
-        ensure_display(
-            &self.display,
-            self.xvfb_wait,
-            std::path::Path::new(DEFAULT_SOCKET_DIR),
-            systemctl_starter,
-        )
-        .await?;
+        steps
+            .run(
+                "xvfb",
+                ensure_display(
+                    &self.display,
+                    self.xvfb_wait,
+                    std::path::Path::new(DEFAULT_SOCKET_DIR),
+                    systemctl_starter,
+                ),
+            )
+            .await?;
+        let websocket_url = steps
+            .run("chrome_start", async {
+                self.launch()
+                    .await
+                    .map_err(|message| FlowError::new(ErrorKind::ChromeStart, message))
+            })
+            .await?;
+        steps
+            .run("page_load", self.attach_and_load(&websocket_url))
+            .await
+    }
+
+    /// Spawns Chrome and waits for its CDP endpoint; returns the page's websocket URL.
+    async fn launch(&mut self) -> Result<String, String> {
         let port = reserve_port().await?;
         let child = launch_browser(&LaunchOptions {
             executable: &self.executable,
@@ -104,14 +138,18 @@ impl BrowserSession {
         self.child = Some(child);
         wait_for_json::<Value>(port, "/json/version", self.child_mut()?).await?;
         let targets: Vec<CdpTarget> = wait_for_json(port, "/json/list", self.child_mut()?).await?;
-        let websocket_url = targets
+        targets
             .iter()
             .find(|target| target.target_type == "page")
-            .and_then(|target| target.websocket_url.as_deref())
-            .ok_or_else(|| "Browser CDP exposed no controllable page".to_owned())?;
+            .and_then(|target| target.websocket_url.clone())
+            .ok_or_else(|| "Browser CDP exposed no controllable page".to_owned())
+    }
+
+    async fn attach_and_load(&mut self, websocket_url: &str) -> Result<(), String> {
         info!("connected to the browser page");
         let cdp = CdpClient::connect(websocket_url).await?;
         cdp.call("Runtime.enable", json!({})).await?;
+        cdp.call("Log.enable", json!({})).await?;
         cdp.call("Page.enable", json!({})).await?;
         self.cdp = Some(cdp);
         let url = self.url.clone();

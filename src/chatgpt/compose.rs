@@ -1,5 +1,6 @@
 use super::selectors;
 use crate::browser::BrowserSession;
+use crate::telemetry::error::{ErrorKind, FlowError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -171,8 +172,14 @@ impl BrowserSession {
     }
 
     /// Types the prompt, sends it with a trusted click and waits for the composer to empty.
-    pub async fn submit(&self, text: &str) -> Result<(), String> {
-        self.type_prompt(text).await?;
+    /// Steps: type, send.
+    pub async fn submit(&self, text: &str) -> Result<(), FlowError> {
+        let steps = self.steps.clone();
+        steps.run("type", self.type_prompt(text)).await?;
+        steps.run("send", self.click_send_and_confirm()).await
+    }
+
+    async fn click_send_and_confirm(&self) -> Result<(), FlowError> {
         self.click_when_found(
             selectors::SEND_NAME,
             &selectors::send_finder(),
@@ -186,7 +193,10 @@ impl BrowserSession {
             }
             sleep(Duration::from_millis(250)).await;
         }
-        Err("o ChatGPT não aceitou a mensagem: o composer ainda contém o texto".to_owned())
+        Err(FlowError::new(
+            ErrorKind::ComposerStuck,
+            "o ChatGPT não aceitou a mensagem: o composer ainda contém o texto",
+        ))
     }
 }
 
