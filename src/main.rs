@@ -3,10 +3,10 @@ mod chatgpt;
 mod config;
 mod mcp;
 mod probe;
+mod telemetry;
 
 use config::{Config, Paths};
 use std::{path::PathBuf, process::ExitCode};
-use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "usage: azam-images-bridge <serve|login>";
 const PROBE_USAGE: &str = "usage: azam-images-bridge probe --dump <dir> [--click-plus]";
@@ -41,35 +41,26 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
     }
 }
 
-/// stdout belongs to the MCP protocol in `serve`: every log goes to stderr.
-fn init_logging() {
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("azam_images_bridge=info,warn")),
-        )
-        .with_ansi(false)
-        .init();
-}
-
 #[tokio::main]
 async fn main() -> ExitCode {
-    init_logging();
-    let command = match parse_args(std::env::args()) {
-        Ok(command) => command,
+    // One CryptoProvider (ring) before any TLS use; Err means one is already installed.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let telemetry = telemetry::init();
+    let code = match parse_args(std::env::args()) {
+        Ok(command) => match run(command).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("azam-images-bridge: {message}");
+                ExitCode::FAILURE
+            }
+        },
         Err(message) => {
             eprintln!("{message}");
-            return ExitCode::from(2);
+            ExitCode::from(2)
         }
     };
-    match run(command).await {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("azam-images-bridge: {message}");
-            ExitCode::FAILURE
-        }
-    }
+    telemetry.shutdown().await;
+    code
 }
 
 async fn run(command: Command) -> Result<(), String> {
