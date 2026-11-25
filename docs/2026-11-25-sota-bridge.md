@@ -215,8 +215,8 @@ Donos por arquivo (sequência serializa sobreposições)
 - [x] 1. Registro /docs, branch, tag e backup
 - [x] 2. Reorganizar módulos e testes por domínio
 - [x] 3. Telemetria base: logs, calls.jsonl e OTLP
-- [ ] 4. Instrumentar fluxo, eventos CDP e artefatos
-- [ ] 5. Cancelamento e SIGTERM limpos
+- [x] 4. Instrumentar fluxo, eventos CDP e artefatos
+- [x] 5. Cancelamento e SIGTERM limpos
 - [x] 6. Xvfb dedicado obrigatório
 - [ ] 7. Mapa de elementos com fallback ARIA e teclado
 - [ ] 8. Mapear UI real e reproduzir o erro do composer
@@ -245,3 +245,5 @@ Donos por arquivo (sequência serializa sobreposições)
 - Tarefa 2 (2026-11-25): `src/chatgpt/` (mod, flow, compose, selectors, download) separado de `src/browser/` (mod, cdp, process); `tests/mcp_contract.rs` → `tests/contract/{main,basic}.rs`; `Generated`/`LOGIN_REQUIRED` foram para `chatgpt`. Testes antes/depois idênticos: padrão 37 unit + 3 contrato + 1 probe_cli passam (11+2 ignorados); `--ignored --skip live_` 11 contrato + 2 probe_cli passam. Clippy `-D warnings` e structure sem findings.
 - Tarefa 3 (2026-11-25): `src/telemetry/{mod,calls,otel}.rs`; feature `otel` default; opentelemetry/sdk/otlp 0.33.1 + tracing-opentelemetry 0.34.0 (um só opentelemetry no lock), reqwest 0.13.5 `rustls-no-provider` + ring via `install_default` no `main`, aws-lc-rs fora do lock; batch com runtime tokio (feature sdk `experimental_trace_batch_span_processor_with_async_runtime`); binário release 5.259.072 bytes (teto 6.566.168).
 - Tarefa 6 (2026-11-25): `src/browser/xvfb.rs` (`DisplayTarget`, `ensure_display` com starter `systemctl --user start` só para `:94`, erro `xvfb_unavailable:`); `serve`/`probe` lançam o Chrome com `DISPLAY` dedicado (`AZAM_IMAGES_DISPLAY`, padrão `:94`; `AZAM_IMAGES_XVFB_WAIT` 1–60 s, padrão 10) ignorando o DISPLAY herdado; `login` segue no desktop. cargo test, `--ignored --skip live_` (11+2), clippy e fmt verdes.
+- Tarefa 4 (2026-11-25): `src/telemetry/{error,trace,artifacts}.rs` (ErrorKind/FlowError com classificação dos textos antigos; `StepRecorder` + span por `step` + guard de `calls.jsonl`; captura AC6 entre o `timeout_at` e o `close()`, 5 s próprios, retenção 50) e eventos CDP (`broadcast` 256 + coletor de 100 linhas ≤500 chars; `Runtime.enable`/`Log.enable`). Span raiz com atributos AC7 e `traceparent` de `_meta` como pai (feature `otel`). Mensagem de erro ganha ` (call_id …[, artefatos: <dir>])`. Fixture `stuck` valida screenshot/elements/dom/console, modos 0700/0600 e linha `composer_stuck`. Passos `reasoning`/`attach` ainda não existem (tarefas 9–10).
+- Tarefa 5 (2026-11-25): rmcp 3.11 só cancela `RequestContext.ct`; `call()` faz `select!` entre o trabalho, `ct.cancelled()` e o `watch` de shutdown, e o future perdedor é dropado antes do retorno (Drop de `BrowserSession`/`ProfileLock` mata o grupo do Chrome e solta o flock; sem close explícito extra). `CallGuard` grava `cancelled` no Drop. `serve` trata SIGTERM/SIGINT: cancela, espera até 5 s pelas chamadas ativas e sai com código 0 via `process::exit` (a leitura pendente de stdin travaria o shutdown do runtime). Testes `tests/contract/cancel.rs` (cancel + lock livre + SIGTERM) verdes.

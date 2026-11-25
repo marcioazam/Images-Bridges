@@ -48,7 +48,12 @@ async fn main() -> ExitCode {
     let telemetry = telemetry::init();
     let code = match parse_args(std::env::args()) {
         Ok(command) => match run(command).await {
-            Ok(()) => ExitCode::SUCCESS,
+            Ok(Exit::Normal) => ExitCode::SUCCESS,
+            Ok(Exit::Signalled) => {
+                telemetry.shutdown().await;
+                // Exit now: a pending stdin read would keep the runtime from shutting down.
+                std::process::exit(0);
+            }
             Err(message) => {
                 eprintln!("azam-images-bridge: {message}");
                 ExitCode::FAILURE
@@ -63,14 +68,27 @@ async fn main() -> ExitCode {
     code
 }
 
-async fn run(command: Command) -> Result<(), String> {
+enum Exit {
+    Normal,
+    /// `serve` stopped on SIGTERM/SIGINT with the stdio read still pending.
+    Signalled,
+}
+
+async fn run(command: Command) -> Result<Exit, String> {
     let config = Config::from_env()?;
     let paths = Paths::from_env()?;
     browser::ensure_private_dir(&paths.home)?;
     match command {
-        Command::Login => browser::run_login(&config, &paths).await,
-        Command::Probe { dir, click_plus } => probe::run(&config, &paths, &dir, click_plus).await,
-        Command::Serve => mcp::serve(config, paths).await,
+        Command::Login => browser::run_login(&config, &paths)
+            .await
+            .map(|()| Exit::Normal),
+        Command::Probe { dir, click_plus } => probe::run(&config, &paths, &dir, click_plus)
+            .await
+            .map(|()| Exit::Normal),
+        Command::Serve => match mcp::serve(config, paths).await? {
+            mcp::ServeEnd::Closed => Ok(Exit::Normal),
+            mcp::ServeEnd::Signalled => Ok(Exit::Signalled),
+        },
     }
 }
 

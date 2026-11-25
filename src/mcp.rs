@@ -28,10 +28,15 @@ use rmcp::{
 use serde::Deserialize;
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 use tokio::{
+    signal::unix::{signal, SignalKind},
+    sync::watch,
     task::JoinHandle,
     time::{sleep, Instant},
 };
@@ -39,6 +44,8 @@ use tracing::Instrument;
 
 /// Progress notifications go out at least this often while a call runs (AC6).
 const PROGRESS_EVERY: Duration = Duration::from_secs(10);
+/// How long a signalled `serve` waits for the active call to close Chrome and write its line.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 const OVERSIZE_WARNING: &str = "imagem maior que 8 MB: só o path";
 const INSTRUCTIONS: &str =
     "Gera imagens pelo ChatGPT web (Create image) num Chrome dedicado e logado. \
@@ -58,6 +65,25 @@ pub struct Bridge {
     config: Arc<Config>,
     paths: Arc<Paths>,
     state_dir: Option<PathBuf>,
+    /// Turns true when `serve` got SIGTERM/SIGINT: the active call cancels itself.
+    shutdown: watch::Receiver<bool>,
+    active: Arc<AtomicUsize>,
+}
+
+/// Counts calls still cleaning up, so a signalled `serve` can wait for them.
+struct ActiveCall(Arc<AtomicUsize>);
+
+impl ActiveCall {
+    fn enter(counter: &Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(counter))
+    }
+}
+
+impl Drop for ActiveCall {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// Sends a progress notification every `PROGRESS_EVERY` with the latest status text; stops
@@ -130,11 +156,13 @@ fn success_result(generated: &Generated) -> CallToolResult {
 }
 
 impl Bridge {
-    pub fn new(config: Config, paths: Paths) -> Self {
+    pub fn new(config: Config, paths: Paths, shutdown: watch::Receiver<bool>) -> Self {
         Self {
             config: Arc::new(config),
             paths: Arc::new(paths),
             state_dir: state_dir().ok(),
+            shutdown,
+            active: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -165,7 +193,9 @@ impl Bridge {
             .await
     }
 
-    /// Validates, then runs the work.
+    /// Validates, then races the work against the client's cancel and the shutdown signal.
+    /// The losing work future is dropped before this returns: its `BrowserSession` and
+    /// `ProfileLock` drops kill the Chrome process group and free the lock.
     async fn call(
         &self,
         ctx: &RequestContext<RoleServer>,
@@ -183,7 +213,27 @@ impl Bridge {
             .meta
             .get_progress_token()
             .map(|token| Heartbeat::start(ctx.peer.clone(), token, Arc::clone(&status)));
-        self.run(&prompt, timeout, &status, steps, call_id).await
+        let mut shutdown = self.shutdown.clone();
+        let signalled = async move {
+            if shutdown.wait_for(|stop| *stop).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
+        let finished = {
+            let work = self.run(&prompt, timeout, &status, steps, call_id);
+            tokio::pin!(work);
+            tokio::select! {
+                result = &mut work => Some(result),
+                () = ctx.ct.cancelled() => None,
+                () = signalled => None,
+            }
+        };
+        finished.unwrap_or_else(|| {
+            Err(FlowError::new(
+                ErrorKind::Cancelled,
+                "cancelado: a chamada foi interrompida",
+            ))
+        })
     }
 }
 
@@ -197,6 +247,7 @@ impl Bridge {
         Parameters(args): Parameters<GenerateImageArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
+        let _active = ActiveCall::enter(&self.active);
         let call_id = new_call_id();
         let span = root_span(
             "generate_image",
@@ -205,6 +256,7 @@ impl Bridge {
             ctx.meta.get_traceparent(),
             ctx.meta.get_tracestate(),
         );
+        // Declared after `_active` so the summary line is written before the call counts as done.
         let mut guard = CallGuard::new(&call_id, &span, &args.prompt, self.state_dir.clone());
         let steps = guard.steps();
         let result = self
@@ -243,17 +295,50 @@ impl ServerHandler for Bridge {
     }
 }
 
-/// Serves MCP over stdio until the client closes the connection.
-pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
-    let service = Bridge::new(config, paths)
+/// Why `serve` returned.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ServeEnd {
+    /// The client closed stdio.
+    Closed,
+    /// SIGTERM/SIGINT: the active call was cancelled and cleaned up. The caller must exit
+    /// the process: tokio's stdin read would otherwise block the runtime shutdown.
+    Signalled,
+}
+
+/// Serves MCP over stdio until the client closes the connection or SIGTERM/SIGINT arrives
+/// (then the active call is cancelled and given `SHUTDOWN_GRACE` to clean up).
+pub async fn serve(config: Config, paths: Paths) -> Result<ServeEnd, String> {
+    let (stop, shutdown) = watch::channel(false);
+    let bridge = Bridge::new(config, paths, shutdown);
+    let active = Arc::clone(&bridge.active);
+    let mut terminate = signal(SignalKind::terminate())
+        .map_err(|error| format!("não consegui ouvir SIGTERM: {error}"))?;
+    let mut interrupt = signal(SignalKind::interrupt())
+        .map_err(|error| format!("não consegui ouvir SIGINT: {error}"))?;
+    let service = bridge
         .serve(stdio())
         .await
         .map_err(|error| format!("falha ao iniciar o servidor MCP: {error}"))?;
-    service
-        .waiting()
-        .await
-        .map_err(|error| format!("servidor MCP encerrou com erro: {error}"))?;
-    Ok(())
+    // Kept pinned (not consumed by the select) so the service stays alive during cleanup.
+    let waiting = service.waiting();
+    tokio::pin!(waiting);
+    tokio::select! {
+        result = &mut waiting => {
+            result.map_err(|error| format!("servidor MCP encerrou com erro: {error}"))?;
+            Ok(ServeEnd::Closed)
+        }
+        _ = terminate.recv() => Ok(drain(&stop, &active).await),
+        _ = interrupt.recv() => Ok(drain(&stop, &active).await),
+    }
+}
+
+async fn drain(stop: &watch::Sender<bool>, active: &AtomicUsize) -> ServeEnd {
+    let _ = stop.send(true);
+    let end = Instant::now() + SHUTDOWN_GRACE;
+    while active.load(Ordering::SeqCst) > 0 && Instant::now() < end {
+        sleep(Duration::from_millis(50)).await;
+    }
+    ServeEnd::Signalled
 }
 
 #[cfg(test)]
@@ -310,9 +395,11 @@ mod tests {
 
     #[test]
     fn info_names_the_server_and_enables_tools() {
+        let (_stop, shutdown) = watch::channel(false);
         let bridge = Bridge::new(
             Config::from_env().unwrap_or_else(|_| unreachable!("default config")),
             Paths::from_home(std::path::Path::new("/tmp/azam-test-unused")),
+            shutdown,
         );
         let info = bridge.get_info();
         assert_eq!(info.server_info.name, "azam-images-bridge");

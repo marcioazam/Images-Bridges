@@ -200,6 +200,48 @@ impl McpClient {
         }
     }
 
+    /// Starts `generate_image` without waiting (for cancel tests); returns the request id.
+    pub fn begin_generate(&mut self, prompt: &str, timeout_seconds: u64) -> u64 {
+        self.begin(
+            "tools/call",
+            json!({
+                "name": "generate_image",
+                "arguments": {"prompt": prompt, "timeout_seconds": timeout_seconds},
+                "_meta": {"progressToken": "tok-cancel"}
+            }),
+        )
+    }
+
+    /// `notifications/cancelled` for an in-flight request.
+    pub fn cancel(&mut self, request_id: u64) {
+        self.send(&json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {"requestId": request_id, "reason": "test"}
+        }));
+    }
+
+    /// Sends SIGTERM to the server process.
+    pub fn terminate(&self) {
+        let status = Command::new("kill")
+            .args(["-TERM", &self.child.id().to_string()])
+            .status()
+            .expect("run kill");
+        assert!(status.success(), "kill -TERM failed");
+    }
+
+    /// Waits for the server to exit on its own; `None` on timeout.
+    pub fn wait_exit(&mut self, wait: Duration) -> Option<std::process::ExitStatus> {
+        let end = Instant::now() + wait;
+        while Instant::now() < end {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                return Some(status);
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        None
+    }
+
     pub fn tools_list(&mut self) -> Value {
         self.request("tools/list", json!({}), Duration::from_secs(20))
             .result
@@ -301,6 +343,25 @@ pub fn call_lines(home: &Path) -> Vec<Value> {
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect()
+}
+
+/// Polls until `calls.jsonl` has a line with `outcome` (or panics after `wait`).
+pub fn wait_for_outcome(home: &Path, outcome: &str, wait: Duration) -> Value {
+    let end = Instant::now() + wait;
+    loop {
+        if let Some(line) = call_lines(home)
+            .into_iter()
+            .find(|l| l["outcome"] == outcome)
+        {
+            return line;
+        }
+        assert!(
+            Instant::now() < end,
+            "no calls.jsonl line with outcome {outcome}: {:#?}",
+            call_lines(home)
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Regular files directly under `dir` (empty when it does not exist), skipping dotfiles.
