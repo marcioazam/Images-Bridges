@@ -225,7 +225,7 @@ Donos por arquivo (sequência serializa sobreposições)
 - [x] 11. structuredContent, bridge_status e report
 - [x] 12. Testes de fixture e contrato
 - [x] 13. Skill azam-images e registro no nycode
-- [ ] 14. Gate final único
+- [x] 14. Gate final único
 - [ ] 15. Revisão do plano executado
 - [ ] 16. Entrega e captura no IA-Brain
 
@@ -248,7 +248,10 @@ Donos por arquivo (sequência serializa sobreposições)
 | 6 | 14 | `live_reference…` 1ª parte em 10db4d1 | OK em 30,0 s, high, call_id `01a21570-1135-7195-b1dd-d523936104fa` |
 | 7 | 14 | `live_reference…` continuação no `chat_url` | OK em 33,6 s, high, new_chat 3.188 ms, call_id `01a21570-86ac-7410-aaa3-e58ad4bcba4e` |
 
-Usadas: 7/10. Restantes: 3.
+| 8 | 14 | E2E `nycode -p` prompt longo eagle | OK em 49,1 s, high, call_id `01a21571-8d03-771d-8a2a-df97e9929c2c` |
+| 9 | 14 | E2E `nycode -p` `output_dir` /tmp/azam-e2e, filename apple | OK em 27,5 s, high, copy 0644 1.175.399 B, call_id `01a21572-95bc-7585-a21d-03eb7595e789` |
+
+Usadas: 9/10. Restantes: 1.
 
 ## Surpresas
 - 2026-11-25 (tarefa 8): o erro do composer não depende só do tamanho: a 1ª falha (raposa) tinha 207 chars; falhas com 207, 1.400, 1.827 e 515 chars; sucesso com 87.
@@ -313,3 +316,14 @@ Usadas: 7/10. Restantes: 3.
 | AC20 | `tests/map_cli.rs::{map_reports_every_element_with_its_strategy,map_create_image_and_attach_never_send_a_prompt,probe_*}`; perfil logado real: live (tarefa 14) |
 
 Só-live (parte real): AC1 (envio/geração real), AC3 (unit Xvfb real), AC9/AC12/AC18/AC20 (UI real), AC17 (skill, tarefa 13), AC7 contra backend real.
+
+### Gate final (tarefa 14), head 10db4d1 (+ ledger 1f3b898)
+
+- Offline (exit 0): fmt; clippy `-D warnings` all-features e no-default-features; `cargo test` no-default-features; llvm-cov total 91,91%, mínimo 81,65%, 23 arquivos, nenhum <80%; shellcheck; `systemd-analyze --user verify`; `cargo audit` (1 aviso permitido RUSTSEC-2026-0543 chrono); structure.py 0 findings; maior arquivo `src/mcp.rs` 800; binário 5.663.696 B (teto 6.566.168). Logs: `evidence/sota/gate-final-run.log`, `gate-offline.txt`.
+- Live: prompt longo, 16:9 transparente, referência, continuação no `chat_url` — todos OK com `reasoning_effort=high` (ledger 2–7).
+- `map` no perfil real com `--create-image --attach`: exit 0, `upload_preview` e `reasoning_control` por css (`evidence/sota/gate-map.txt`).
+- E2E `nycode -p --no-session`: eagle OK; `output_dir`/`filename` gerou `/tmp/azam-e2e/apple.png` 0644; `bridge_status check_ui:true` saudável, logado, lock livre, sem clicar (`gate-e2e-{1,2,3}.txt`).
+- `report --since 3h` exit 0 com estratégia por elemento e `reasoning_effort` (`gate-report.txt`).
+- `pgrep` do perfil vazio; `xdotool` em `:0`: nenhuma janela Chrome do perfil azam.
+- Achado não bloqueante: o cliente nycode só mostra o texto do resultado; `reasoning_effort`, width e height estão apenas no `structuredContent`, e o agente os tirou de `calls.jsonl`/`file`. Follow-up: incluí-los no texto (exige dividir `src/mcp.rs`, que está em 800 linhas).
+

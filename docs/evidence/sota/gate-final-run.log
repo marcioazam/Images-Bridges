@@ -1,0 +1,32 @@
+head=10db4d1
+?? docs/evidence/sota/gate-offline.txt
+fmt=0
+clippy--all-features=0
+clippy--no-default-features=0
+test_nodefault=0
+cov=0
+test result: ok. 120 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.64s
+test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 350.68s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.54s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.68s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.24s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+cov_total 91.91 min 81.65 files 23 below80 []
+shellcheck=0
+systemd_analyze=0
+Crate:     chrono
+ID:        RUSTSEC-2026-0543
+warning: 1 allowed warning found
+audit_exit=0
+structure_findings 0
+   800 src/mcp.rs
+no_live_named_tests_outside
+instalado: /home/marcio/.local/share/azam-images-bridge/bin/azam-images-bridge (Xvfb :94 ativo)
+bin=5663696
+live_exit=0
+test live_reference_then_continuation ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 63.76s
+2026-11-26T01:20:25.738351968Z ok None 30036 high 1 new_chat 1012 send 1072 01a21570-1135-7195-b1dd-d523936104fa
+2026-11-26T01:20:59.354171513Z ok None 33581 high 1 new_chat 3188 send 314 01a21570-86ac-7410-aaa3-e58ad4bcba4e
+no-chrome-left

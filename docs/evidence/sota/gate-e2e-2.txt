@@ -1,0 +1,6 @@
+nycode: local.env:3 ignored
+- copy_path: /tmp/azam-e2e/apple.png
+- width: 1312
+- height: 1199
+
+O texto que a ferramenta devolveu não trazia width e height, então tirei as dimensões do próprio arquivo com `file`.

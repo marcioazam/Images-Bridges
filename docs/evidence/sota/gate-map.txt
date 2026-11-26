@@ -1,0 +1,115 @@
+2026-11-26T01:21:18.285135Z  INFO azam_images_bridge::telemetry::trace: step step="xvfb" duration_ms=0 outcome="ok"
+2026-11-26T01:21:18.753795Z  INFO azam_images_bridge::telemetry::trace: step step="chrome_start" duration_ms=468 outcome="ok"
+2026-11-26T01:21:18.753993Z  INFO step{step="page_load"}: azam_images_bridge::browser: connected to the browser page
+2026-11-26T01:21:19.945544Z  INFO azam_images_bridge::telemetry::trace: step step="page_load" duration_ms=1191 outcome="ok"
+2026-11-26T01:21:20.190379Z  WARN azam_images_bridge::chatgpt::locate: css selector missed; located by fallback element="composer" strategy="aria"
+2026-11-26T01:21:20.190476Z  INFO azam_images_bridge::chatgpt::locate: element located after waiting element="composer" waited_ms=244
+2026-11-26T01:21:21.518439Z  INFO azam_images_bridge::chatgpt::locate: element located element="plus" strategy="css"
+2026-11-26T01:21:21.518597Z  INFO azam_images_bridge::chatgpt::locate: element located after waiting element="plus" waited_ms=526
+2026-11-26T01:21:22.810451Z  WARN azam_images_bridge::chatgpt::locate: css selector missed; located by fallback element="create_image_item" strategy="aria"
+2026-11-26T01:21:22.810659Z  INFO azam_images_bridge::chatgpt::locate: element located after waiting element="create_image_item" waited_ms=1030
+2026-11-26T01:21:23.759959Z  INFO azam_images_bridge::chatgpt::locate: element located element="file_input" strategy="css"
+2026-11-26T01:21:23.947951Z  INFO azam_images_bridge::chatgpt::locate: element located element="composer" strategy="css"
+2026-11-26T01:21:23.972887Z  INFO azam_images_bridge::chatgpt::locate: element located element="send" strategy="css"
+2026-11-26T01:21:24.331634Z  INFO azam_images_bridge::chatgpt::locate: element located element="create_image_pill" strategy="css"
+2026-11-26T01:21:24.337739Z  INFO azam_images_bridge::chatgpt::locate: element located element="upload_preview" strategy="css"
+2026-11-26T01:21:24.340221Z  INFO azam_images_bridge::chatgpt::locate: element located element="reasoning_control" strategy="css"
+2026-11-26T01:21:24.342800Z  INFO azam_images_bridge::chatgpt::locate: element located element="reasoning_high_option" strategy="css"
+2026-11-26T01:21:24.343670Z  INFO azam_images_bridge::chatgpt::locate: element located element="chat_mode" strategy="css"
+2026-11-26T01:21:24.724449Z  WARN azam_images_bridge::chatgpt::locate: css selector missed; located by fallback element="new_chat" strategy="aria"
+{
+  "elements": {
+    "chat_mode": {
+      "detail": "script #0",
+      "found": true,
+      "strategy": "css",
+      "visible": true
+    },
+    "composer": {
+      "detail": "[contenteditable=\"true\"][role=\"textbox\"]",
+      "found": true,
+      "strategy": "css",
+      "visible": true
+    },
+    "create_image_item": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    },
+    "create_image_pill": {
+      "detail": "[data-system-hint-type=\"picture_v2\"]",
+      "found": true,
+      "strategy": "css",
+      "visible": true
+    },
+    "file_input": {
+      "detail": "input[type=\"file\"][aria-label=\"Attach photos\"]",
+      "found": true,
+      "strategy": "css",
+      "visible": false
+    },
+    "gallery_image": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    },
+    "login_prompt": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    },
+    "new_chat": {
+      "detail": "button \"New chat\"",
+      "found": true,
+      "strategy": "aria",
+      "visible": true
+    },
+    "plus": {
+      "detail": "button[aria-label=\"Add files and more\"]",
+      "found": true,
+      "strategy": "css",
+      "visible": true
+    },
+    "reasoning_control": {
+      "detail": "button[data-composer-navigation-target=\"reasoning\"]",
+      "found": true,
+      "strategy": "css",
+      "visible": true
+    },
+    "reasoning_high_option": {
+      "detail": "script #1",
+      "found": true,
+      "strategy": "css",
+      "visible": true
+    },
+    "send": {
+      "detail": "button[aria-label=\"Send\"]",
+      "found": true,
+      "strategy": "css",
+      "visible": true
+    },
+    "stop": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    },
+    "upload_preview": {
+      "detail": "[data-composer-attachments] div.composer-attachment-surface",
+      "found": true,
+      "strategy": "css",
+      "visible": true
+    },
+    "user_turn": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    }
+  },
+  "ts": "2026-11-26T01:21:24.726409475Z",
+  "url": "https://chatgpt.com/"
+}

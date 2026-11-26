@@ -1,0 +1,41 @@
+Relatório das chamadas (últimas 3h)
+Total: 12 | ok: 8 | erro: 4 | cancelado: 0 | taxa de sucesso: 67%
+Duração: p50 33581 ms | p95 92292 ms
+Erros por tipo:
+  attach_failed: 1
+  composer_stuck: 1
+  element_not_found: 1
+  internal: 1
+Passos (p50 / p95):
+  attach: 1169 ms / 60441 ms (n=3)
+  chat_mode: 381 ms / 693 ms (n=12)
+  chrome_start: 422 ms / 1168 ms (n=12)
+  close: 62 ms / 183 ms (n=12)
+  create_image: 335 ms / 5479 ms (n=12)
+  download: 34 ms / 156 ms (n=8)
+  lock: 0 ms / 0 ms (n=12)
+  login_check: 20 ms / 140 ms (n=12)
+  new_chat: 1073 ms / 3188 ms (n=12)
+  page_load: 1164 ms / 2533 ms (n=12)
+  reasoning: 263 ms / 380 ms (n=8)
+  save: 10 ms / 84 ms (n=8)
+  send: 834 ms / 8168 ms (n=9)
+  type: 136 ms / 722 ms (n=10)
+  validate: 0 ms / 0 ms (n=12)
+  wait: 41826 ms / 86543 ms (n=8)
+  xvfb: 0 ms / 1 ms (n=12)
+Estratégia vencedora por elemento (css / aria / tecla):
+  chat_mode: 1 / 8 / 0
+  composer: 1 / 11 / 0
+  create_image_item: 11 / 0 / 0
+  create_image_pill: 11 / 0 / 0
+  file_input: 3 / 0 / 0
+  gallery_image: 8 / 0 / 0
+  plus: 11 / 0 / 0
+  reasoning_control: 6 / 1 / 0
+  send: 9 / 0 / 0
+  upload_preview: 2 / 0 / 0
+Esforço de raciocínio:
+  high: 7
+  unavailable: 1
+  unknown: 4

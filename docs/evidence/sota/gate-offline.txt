@@ -1,0 +1,35 @@
+Gate offline tarefa 14 — HEAD a08be109bfedf85aea0e749501cbcb1d73cd4b5f (feat/sota-bridge), porcelain vazio antes e depois (exceto este arquivo)
+1 scripts/install.sh: EXIT=0 (16s); binário instalado 5659576 B <= 6566168 OK
+2 cargo fmt --check: EXIT=0
+3 clippy all-features -D warnings: EXIT=0; no-default-features: EXIT=0
+4 cargo test --locked: EXIT=0 (117 unit); --no-default-features: EXIT=0 (116 unit)
+5 cargo llvm-cov (--include-ignored --skip live_ --test-threads=1, DISPLAY=:94): EXIT=0 (393s), suíte verde; script de limiar 80%: EXIT=1
+src/browser/ax.rs                               167/  193  86.53%
+src/browser/cdp.rs                              181/  213  84.98%
+src/browser/mod.rs                              127/  146  86.99%
+src/browser/process.rs                          347/  425  81.65%
+src/browser/xvfb.rs                             116/  166  69.88%  <80 FAIL
+src/chatgpt/compose.rs                          385/  431  89.33%
+src/chatgpt/download.rs                         341/  393  86.77%
+src/chatgpt/flow.rs                             308/  349  88.25%
+src/chatgpt/locate.rs                           166/  196  84.69%
+src/chatgpt/options.rs                          465/  488  95.29%
+src/chatgpt/selectors.rs                        409/  416  98.32%
+src/config.rs                                   162/  163  99.39%
+src/main.rs                                     129/  135  95.56%
+src/map.rs                                      187/  201  93.03%
+src/mcp.rs                                      502/  520  96.54%
+src/status.rs                                   125/  125 100.00%
+src/telemetry/artifacts.rs                      161/  174  92.53%
+src/telemetry/calls.rs                          105/  107  98.13%
+src/telemetry/error.rs                          133/  140  95.00%
+src/telemetry/mod.rs                            103/  116  88.79%
+src/telemetry/otel.rs                            18/   20  90.00%
+src/telemetry/report.rs                         305/  306  99.67%
+src/telemetry/trace.rs                          243/  251  96.81%
+TOTAL(all) 5185/5674 91.38%
+files<80: 1
+6 shellcheck scripts/install.sh: EXIT=0
+7 systemd-analyze --user verify infra/*.service: EXIT=0 (avisos só de units alheias do usuário)
+8 structure.py: findings [] ; maior arquivo: src/mcp.rs 800 linhas (limite 800)
+9 cargo audit: EXIT=0; 1 warning permitido: RUSTSEC-2026-0543 chrono 0.4.45 unmaintained
