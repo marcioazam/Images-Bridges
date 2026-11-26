@@ -18,12 +18,18 @@ pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 
 const DEFAULT_URL: &str = "https://chatgpt.com/";
 const DEFAULT_CHROME: &str = "/usr/bin/google-chrome";
+const DEFAULT_DISPLAY: &str = ":94";
+const DEFAULT_XVFB_WAIT_S: u64 = 10;
 const HOME_RELATIVE: &str = ".local/share/azam-images-bridge";
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub chatgpt_url: String,
     pub browser_executable: PathBuf,
+    /// Dedicated X display for `serve`/`probe` (`AZAM_IMAGES_DISPLAY`).
+    pub display: String,
+    /// How long to wait for that display to accept connections (`AZAM_IMAGES_XVFB_WAIT`).
+    pub xvfb_wait: Duration,
 }
 
 impl Config {
@@ -33,6 +39,8 @@ impl Config {
             browser_executable: env::var_os("AZAM_IMAGES_CHROME")
                 .filter(|value| !value.is_empty())
                 .map_or_else(|| PathBuf::from(DEFAULT_CHROME), PathBuf::from),
+            display: validate_display(env::var("AZAM_IMAGES_DISPLAY").ok().as_deref())?,
+            xvfb_wait: validate_xvfb_wait(env::var("AZAM_IMAGES_XVFB_WAIT").ok().as_deref())?,
         })
     }
 }
@@ -107,6 +115,32 @@ pub fn validate_url(value: Option<&str>) -> Result<String, String> {
         };
     }
     Err(bad())
+}
+
+/// `:N` with N digits; `None` (env unset) gives `:94`.
+pub fn validate_display(value: Option<&str>) -> Result<String, String> {
+    let Some(display) = value else {
+        return Ok(DEFAULT_DISPLAY.to_owned());
+    };
+    match display.strip_prefix(':') {
+        Some(n) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => Ok(display.to_owned()),
+        _ => Err(format!(
+            "AZAM_IMAGES_DISPLAY must look like :94, got {display:?}"
+        )),
+    }
+}
+
+/// Whole seconds from 1 to 60; `None` gives 10.
+pub fn validate_xvfb_wait(value: Option<&str>) -> Result<Duration, String> {
+    let Some(text) = value else {
+        return Ok(Duration::from_secs(DEFAULT_XVFB_WAIT_S));
+    };
+    match text.parse::<u64>() {
+        Ok(seconds) if (1..=60).contains(&seconds) => Ok(Duration::from_secs(seconds)),
+        _ => Err(format!(
+            "AZAM_IMAGES_XVFB_WAIT must be between 1 and 60 seconds, got {text:?}"
+        )),
+    }
 }
 
 #[allow(dead_code)] // used by the MCP tool (task 7)
@@ -197,5 +231,26 @@ mod tests {
         assert!(validate_request("x", Some(29)).is_err());
         assert!(validate_request("x", Some(481)).is_err());
         assert!(validate_request("x", Some(0)).is_err());
+    }
+
+    #[test]
+    fn display_and_xvfb_wait_validation() {
+        assert_eq!(validate_display(None).unwrap(), ":94");
+        assert_eq!(validate_display(Some(":7")).unwrap(), ":7");
+        for bad in ["", ":", "94", ":9x", ":94.0", "localhost:0", ": 1"] {
+            assert!(validate_display(Some(bad)).is_err(), "{bad}");
+        }
+        assert_eq!(validate_xvfb_wait(None).unwrap(), Duration::from_secs(10));
+        assert_eq!(
+            validate_xvfb_wait(Some("1")).unwrap(),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            validate_xvfb_wait(Some("60")).unwrap(),
+            Duration::from_secs(60)
+        );
+        for bad in ["", "0", "61", "-1", "x", "1.5"] {
+            assert!(validate_xvfb_wait(Some(bad)).is_err(), "{bad}");
+        }
     }
 }

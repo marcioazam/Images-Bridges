@@ -1,0 +1,96 @@
+{
+  "elements": {
+    "chat_mode": {
+      "detail": "script #0",
+      "found": true,
+      "strategy": "css",
+      "visible": true
+    },
+    "composer": {
+      "detail": "[contenteditable=\"true\"][role=\"textbox\"]",
+      "found": true,
+      "strategy": "css",
+      "visible": true
+    },
+    "create_image_item": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    },
+    "create_image_pill": {
+      "detail": "script #0",
+      "found": true,
+      "strategy": "css",
+      "visible": true
+    },
+    "file_input": {
+      "detail": "input[type=\"file\"]",
+      "found": true,
+      "strategy": "css",
+      "visible": false
+    },
+    "gallery_image": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    },
+    "login_prompt": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    },
+    "new_chat": {
+      "detail": "button \"New chat\"",
+      "found": true,
+      "strategy": "aria",
+      "visible": true
+    },
+    "plus": {
+      "detail": "button[aria-label=\"Add files and more\"]",
+      "found": true,
+      "strategy": "css",
+      "visible": true
+    },
+    "reasoning_control": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    },
+    "reasoning_high_option": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    },
+    "send": {
+      "detail": "Enter",
+      "found": true,
+      "strategy": "key",
+      "visible": false
+    },
+    "stop": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    },
+    "upload_preview": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    },
+    "user_turn": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    }
+  },
+  "ts": "2026-11-25T22:31:53.061240908Z",
+  "url": "https://chatgpt.com/"
+}

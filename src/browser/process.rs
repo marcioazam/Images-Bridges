@@ -1,3 +1,4 @@
+use super::xvfb::DisplayTarget;
 use crate::config::{Config, Paths};
 use nix::{
     fcntl::{Flock, FlockArg},
@@ -75,10 +76,13 @@ pub struct LaunchOptions<'a> {
     pub paths: &'a Paths,
     pub url: &'a str,
     pub cdp_port: Option<u16>,
+    pub display: DisplayTarget,
 }
 
 pub fn launch_browser(options: &LaunchOptions<'_>) -> Result<Child, String> {
-    if std::env::var_os("DISPLAY").is_none_or(|display| display.is_empty()) {
+    if options.display == DisplayTarget::Desktop
+        && std::env::var_os("DISPLAY").is_none_or(|display| display.is_empty())
+    {
         return Err("DISPLAY is not set; the browser needs an X server (Xvfb)".to_owned());
     }
     ensure_private_dir(&options.paths.chrome_profile)?;
@@ -112,6 +116,12 @@ fn browser_command(options: &LaunchOptions<'_>) -> Command {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    if let DisplayTarget::Dedicated(display) = &options.display {
+        // The inherited DISPLAY (desktop) is overridden; Wayland would bypass the X display.
+        command
+            .env("DISPLAY", display)
+            .env_remove("WAYLAND_DISPLAY");
+    }
     match options.cdp_port {
         Some(port) => {
             // The user session exports WAYLAND_DISPLAY; with it Chrome picks Wayland and opens on
@@ -324,6 +334,7 @@ pub async fn run_login(config: &Config, paths: &Paths) -> Result<(), String> {
         paths,
         url: &config.chatgpt_url,
         cdp_port: None,
+        display: DisplayTarget::Desktop,
     })?;
     info!("Chrome opened on the current DISPLAY; sign in to ChatGPT, then close the window");
     let started = std::time::Instant::now();
@@ -503,23 +514,30 @@ mod tests {
     }
 
     #[test]
-    fn the_service_browser_stays_on_the_x_display_and_login_stays_visible() {
+    fn the_service_browser_stays_on_the_dedicated_display_and_login_stays_visible() {
         let paths = Paths::from_home(Path::new("/home/x"));
-        let options = |cdp_port| LaunchOptions {
+        let options = |cdp_port, display| LaunchOptions {
             executable: Path::new("/opt/chrome"),
             paths: &paths,
             url: "https://chatgpt.com/",
             cdp_port,
+            display,
         };
-        let service = browser_command(&options(Some(9222)));
+        let service = browser_command(&options(
+            Some(9222),
+            DisplayTarget::Dedicated(":94".to_owned()),
+        ));
         let args: Vec<_> = service.get_args().collect();
         assert!(args.contains(&std::ffi::OsStr::new("--ozone-platform=x11")));
         assert!(args.contains(&std::ffi::OsStr::new("--hide-crash-restore-bubble")));
-        assert!(service
-            .get_envs()
-            .any(|(key, value)| key == "WAYLAND_DISPLAY" && value.is_none()));
+        let envs: Vec<_> = service.get_envs().collect();
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("DISPLAY"),
+            Some(std::ffi::OsStr::new(":94"))
+        )));
+        assert!(envs.contains(&(std::ffi::OsStr::new("WAYLAND_DISPLAY"), None)));
 
-        let login = browser_command(&options(None));
+        let login = browser_command(&options(None, DisplayTarget::Desktop));
         assert!(!login
             .get_args()
             .any(|arg| arg.to_string_lossy().starts_with("--ozone-platform")));

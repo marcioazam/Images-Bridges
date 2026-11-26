@@ -1,0 +1,27 @@
+nycode: local.env:3 ignored
+O bridge está saudável, logado e livre. A checagem da interface não clicou, não digitou e não enviou nada, e nenhuma imagem foi gerada.
+
+**Estado geral**
+- **Versão:** 0.1.0.
+- **Tela virtual (Xvfb):** `:94`, ativa.
+- **Perfil do Chrome:** existe.
+- **Lock:** livre.
+- **Login:** ok.
+- **Última chamada:** em 2026-11-26 01:23 UTC, terminou ok.
+- **Últimas 24 h:** 17 chamadas, com 8 ok, 9 erros e 0 canceladas.
+
+**Elementos do ChatGPT encontrados na home**
+
+| Situação | Elementos |
+|---|---|
+| Achados por seletor CSS | `chat_mode`, `composer`, `file_input`, `plus`, `reasoning_control`, `reasoning_high_option` |
+| Achado por ARIA | `new_chat` |
+| Achado por tecla | `send` |
+| Não encontrados | `create_image_item`, `create_image_pill`, `gallery_image`, `login_prompt`, `stop`, `upload_preview`, `user_turn` |
+
+**Como ler os não encontrados (é dedução minha, não confirmei)**
+- `login_prompt` ausente é bom sinal: confirma que a sessão está logada.
+- `gallery_image`, `stop`, `upload_preview` e `user_turn` só devem aparecer durante uma geração ou numa conversa, então faz sentido não estarem na home.
+- `create_image_item` e `create_image_pill` provavelmente só aparecem depois que o menu "+" é aberto, e a checagem não clica.
+
+**Risco:** 9 das 17 chamadas das últimas 24 h deram erro. Não investiguei as causas. Se as falhas continuarem, vale olhar os logs de erro.

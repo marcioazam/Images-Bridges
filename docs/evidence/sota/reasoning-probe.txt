@@ -1,0 +1,6 @@
+probe sem envio 2026-11-25 (perfil real, :94)
+control: button[aria-label="Select ChatGPT model"] text=Medium
+slider0: now=1 min=0 max=2 label=Medium focus=Power
+ArrowRight 1: now=2 label=High
+ArrowRight 2-3: now=2 label=High
+Escape -> button text: High

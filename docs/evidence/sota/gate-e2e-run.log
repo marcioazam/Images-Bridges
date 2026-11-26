@@ -1,0 +1,95 @@
+map_exit=0
+      "strategy": "css",
+      "visible": true
+    },
+    "stop": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    },
+    "upload_preview": {
+      "detail": "[data-composer-attachments] div.composer-attachment-surface",
+      "found": true,
+      "strategy": "css",
+      "visible": true
+    },
+    "user_turn": {
+      "detail": null,
+      "found": false,
+      "strategy": null,
+      "visible": false
+    }
+  },
+  "ts": "2026-11-26T01:21:24.726409475Z",
+  "url": "https://chatgpt.com/"
+}
+e2e=0
+nycode: local.env:3 ignored
+Path: `/home/marcio/.local/share/azam-images-bridge/out/1795656141868-2158238-1.png`
+reasoning_effort: `high`
+
+O texto que a ferramenta devolveu não mostrava o `reasoning_effort`. Tirei esse valor do log de chamadas do bridge (`~/.local/state/azam-images-bridge/calls.jsonl`), no registro desta geração.
+
+e2e=0
+nycode: local.env:3 ignored
+- copy_path: /tmp/azam-e2e/apple.png
+- width: 1312
+- height: 1199
+
+O texto que a ferramenta devolveu não trazia width e height, então tirei as dimensões do próprio arquivo com `file`.
+
+e2e=0
+nycode: local.env:3 ignored
+O bridge está saudável, logado e livre. A checagem da interface não clicou, não digitou e não enviou nada, e nenhuma imagem foi gerada.
+
+**Estado geral**
+- **Versão:** 0.1.0.
+- **Tela virtual (Xvfb):** `:94`, ativa.
+- **Perfil do Chrome:** existe.
+- **Lock:** livre.
+- **Login:** ok.
+- **Última chamada:** em 2026-11-26 01:23 UTC, terminou ok.
+- **Últimas 24 h:** 17 chamadas, com 8 ok, 9 erros e 0 canceladas.
+
+**Elementos do ChatGPT encontrados na home**
+
+| Situação | Elementos |
+|---|---|
+| Achados por seletor CSS | `chat_mode`, `composer`, `file_input`, `plus`, `reasoning_control`, `reasoning_high_option` |
+| Achado por ARIA | `new_chat` |
+| Achado por tecla | `send` |
+| Não encontrados | `create_image_item`, `create_image_pill`, `gallery_image`, `login_prompt`, `stop`, `upload_preview`, `user_turn` |
+
+**Como ler os não encontrados (é dedução minha, não confirmei)**
+- `login_prompt` ausente é bom sinal: confirma que a sessão está logada.
+- `gallery_image`, `stop`, `upload_preview` e `user_turn` só devem aparecer durante uma geração ou numa conversa, então faz sentido não estarem na home.
+- `create_image_item` e `create_image_pill` provavelmente só aparecem depois que o menu "+" é aberto, e a checagem não clica.
+
+**Risco:** 9 das 17 chamadas das últimas 24 h deram erro. Não investiguei as causas. Se as falhas continuarem, vale olhar os logs de erro.
+
+total 1148
+drwxrwxr-x    2 marcio marcio      60 Nov 25 22:23 .
+drwxrwxrwt 6890 root   root    178080 Nov 25 22:23 ..
+-rw-r--r--    1 marcio marcio 1175399 Nov 25 22:23 apple.png
+report_exit=0
+Estratégia vencedora por elemento (css / aria / tecla):
+  chat_mode: 1 / 8 / 0
+  composer: 1 / 11 / 0
+  create_image_item: 11 / 0 / 0
+  create_image_pill: 11 / 0 / 0
+  file_input: 3 / 0 / 0
+  gallery_image: 8 / 0 / 0
+  plus: 11 / 0 / 0
+  reasoning_control: 6 / 1 / 0
+  send: 9 / 0 / 0
+  upload_preview: 2 / 0 / 0
+Esforço de raciocínio:
+  high: 7
+  unavailable: 1
+  unknown: 4
+no-chrome-left
+xdotool_done
+2026-11-26T01:20:59.354171513Z generate_image ok None 33581 high 1 01a21570-86ac-7410-aaa3-e58ad4bcba4e
+2026-11-26T01:22:22.005311835Z generate_image ok None 49074 high 1 01a21571-8d03-771d-8a2a-df97e9929c2c
+2026-11-26T01:23:08.173577088Z generate_image ok None 27473 high 1 01a21572-95bc-7585-a21d-03eb7595e789

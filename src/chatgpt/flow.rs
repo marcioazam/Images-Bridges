@@ -2,10 +2,20 @@
 //! prompt → send → wait → download. Pure decisions (end of generation, refusal text) are
 //! separated from the CDP steps so they can be unit-tested.
 
-use super::{download::SavedImage, selectors, BrowserSession, Generated, LOGIN_REQUIRED};
+use super::{
+    compose::Typed,
+    download::SavedImage,
+    options::{self, ImageOptions},
+    selectors::{self, Element, Strategy},
+    Generated, LOGIN_REQUIRED,
+};
+use crate::browser::BrowserSession;
+use crate::telemetry::{
+    artifacts,
+    error::{ErrorKind, FlowError},
+};
 use serde::Deserialize;
-use serde_json::Value;
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 use tokio::time::{sleep, timeout_at, Instant};
 use tracing::{info, warn};
 
@@ -26,6 +36,20 @@ const STABLE_POLLS: u32 = 2;
 const MAX_POLL_ERRORS: u32 = 5;
 const REFUSAL_MAX_CHARS: usize = 500;
 const CREATE_IMAGE_ATTEMPTS: u32 = 2;
+/// An existing conversation counts as hydrated after two equal readings this far apart.
+const CONVERSATION_GAP: Duration = Duration::from_millis(500);
+const CONVERSATION_SETTLE_MAX: Duration = Duration::from_secs(30);
+/// `+` and "Create image" wait this long in an existing conversation (the page hydrates late).
+const CONVERSATION_STEP_WAIT: Duration = Duration::from_secs(15);
+
+/// What an existing conversation shows (turns and gallery images); see `conversation_signature_script`.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct Signature {
+    turns: u64,
+    images: u64,
+    /// "Loading images…" or an image placeholder is still on the page.
+    loading: bool,
+}
 
 #[derive(Debug, Deserialize)]
 pub(super) struct PollState {
@@ -98,45 +122,117 @@ impl BrowserSession {
     /// Runs the whole flow in a fresh Chrome and always closes it. `deadline` bounds every
     /// step (the caller's lock wait is already counted); `timeout` only feeds the error text.
     /// The caller holds the profile lock. `progress` receives a short status text per step.
+    /// `artifacts` = (call id, state dir): on a failure with a live page, the artifacts are
+    /// captured (own 5 s budget) after the flow stopped and before Chrome closes.
     pub async fn generate(
         &mut self,
         prompt: &str,
+        options: &ImageOptions,
         deadline: Instant,
         timeout: Duration,
         progress: impl Fn(&str),
-    ) -> Result<Generated, String> {
-        let result = match timeout_at(deadline, self.generate_inner(prompt, &progress)).await {
-            Ok(result) => result,
-            Err(_) => Err(timeout_message(timeout)),
-        };
-        self.close();
+        artifacts: Option<(&str, &Path)>,
+    ) -> Result<Generated, FlowError> {
+        let mut result =
+            match timeout_at(deadline, self.generate_inner(prompt, options, &progress)).await {
+                Ok(result) => result,
+                Err(_) => Err(FlowError::new(ErrorKind::Timeout, timeout_message(timeout))),
+            };
+        if let (Err(error), Some((call_id, state_dir))) = (&mut result, artifacts) {
+            if error.kind.has_page() {
+                error.artifact = artifacts::capture(self, call_id, state_dir).await;
+            }
+        }
+        let steps = self.steps.clone();
+        let _ = steps.time("close", || {
+            self.close();
+            Ok::<_, FlowError>(())
+        });
         result
     }
 
     async fn generate_inner(
         &mut self,
         prompt: &str,
+        options: &ImageOptions,
         progress: &impl Fn(&str),
-    ) -> Result<Generated, String> {
+    ) -> Result<Generated, FlowError> {
+        let steps = self.steps.clone();
         progress("abrindo o Chrome…");
         self.start().await?;
         progress("abrindo o ChatGPT…");
-        self.require_login().await?;
-        self.ensure_new_chat().await?;
-        self.ensure_chat_mode().await?;
+        steps.run("login_check", self.require_login()).await?;
+        // Sent text = the user's prompt + the English suffix of the options (not counted
+        // toward the 4000 chars).
+        let text = format!("{prompt}{}", options::prompt_suffix(options));
+        let step_wait = if options.conversation_path.is_some() {
+            CONVERSATION_STEP_WAIT
+        } else {
+            STEP_WAIT
+        };
+        let baseline = match &options.conversation_path {
+            Some(path) => {
+                progress("abrindo a conversa…");
+                steps.run("new_chat", self.open_conversation(path)).await?
+            }
+            None => {
+                steps.run("new_chat", self.fresh_chat()).await?;
+                Vec::new()
+            }
+        };
+        steps.run("chat_mode", self.ensure_chat_mode()).await?;
         progress("escolhendo Create image…");
-        self.choose_create_image().await?;
+        steps
+            .run("create_image", self.choose_create_image(step_wait))
+            .await?;
+        progress("ajustando o esforço de raciocínio…");
+        let effort = steps.run("reasoning", self.ensure_reasoning()).await?;
+        steps.set_reasoning(effort.as_str());
+        if !options.references.is_empty() {
+            progress("anexando as imagens de referência…");
+            let pill = self.composer_state().await?.pill;
+            steps
+                .run("attach", self.attach_references(&options.references))
+                .await?;
+            if pill && !self.composer_state().await?.pill {
+                warn!("the attachment removed the Create image pill; choosing it again");
+                steps
+                    .run("create_image", self.choose_create_image(step_wait))
+                    .await?;
+            }
+        }
         progress("enviando o prompt…");
-        self.submit(prompt).await?;
-        let chat_url = self.wait_generation(progress).await?;
+        if steps.run("type", self.type_prompt(&text)).await? == Typed::Dirty {
+            // Clearing text with the pill in place is impossible (Ctrl+A takes the pill):
+            // clear, choose Create image again and type once more.
+            steps.run("new_chat", self.clear_draft()).await?;
+            steps
+                .run("create_image", self.choose_create_image(step_wait))
+                .await?;
+            if steps.run("type", self.type_prompt(&text)).await? == Typed::Dirty {
+                return Err(FlowError::new(
+                    ErrorKind::Internal,
+                    "o texto no composer do ChatGPT não confere com o prompt digitado",
+                ));
+            }
+        }
+        self.send_prompt().await?;
+        let chat_url = steps
+            .run("wait", self.wait_generation(progress, &baseline))
+            .await?;
         progress("baixando as imagens…");
-        let images: Vec<SavedImage> = self.download_images().await?;
+        let output = (options.output_dir.as_deref(), options.filename.as_deref());
+        let images: Vec<SavedImage> = self.download_images(&baseline, output).await?;
         info!(count = images.len(), "images saved");
-        Ok(Generated { chat_url, images })
+        Ok(Generated {
+            chat_url,
+            images,
+            reasoning_effort: effort.as_str(),
+        })
     }
 
     /// Not logged in (or a challenge page) → `LOGIN_REQUIRED`, before typing anything.
-    async fn require_login(&self) -> Result<(), String> {
+    async fn require_login(&self) -> Result<(), FlowError> {
         let deadline = Instant::now() + LOGIN_WAIT;
         let mut prompts = 0;
         loop {
@@ -146,14 +242,64 @@ impl BrowserSession {
             }
             prompts = if state.login_prompt { prompts + 1 } else { 0 };
             if prompts >= LOGIN_PROMPT_POLLS || Instant::now() >= deadline {
-                return Err(LOGIN_REQUIRED.to_owned());
+                return Err(FlowError::new(ErrorKind::LoginRequired, LOGIN_REQUIRED));
             }
             sleep(LOGIN_POLL).await;
         }
     }
 
+    /// New chat, then an empty composer (a restored draft is cleared before the pill exists).
+    async fn fresh_chat(&mut self) -> Result<(), FlowError> {
+        self.ensure_new_chat().await?;
+        Ok(self.clear_draft().await?)
+    }
+
+    /// Continues an existing conversation (SOTA-AC12): navigates to it, waits until it is
+    /// hydrated (turns and images equal in two readings 500 ms apart, no image placeholder left, 30 s cap), clears the composer
+    /// draft like `new_chat` does and returns every image `src` already in it; only images
+    /// outside that set are downloaded.
+    async fn open_conversation(&mut self, path: &str) -> Result<Vec<String>, FlowError> {
+        let target = options::conversation_target(&self.url, path);
+        self.navigate(&target).await?;
+        let landed = self.evaluate("location.pathname").await?;
+        if landed.as_str() != Some(path) {
+            return Err(FlowError::new(
+                ErrorKind::Internal,
+                format!("a conversa {path} não abriu (a página foi para {landed})"),
+            ));
+        }
+        self.wait_for_composer(Instant::now() + COMPOSER_WAIT)
+            .await?;
+        let end = Instant::now() + CONVERSATION_SETTLE_MAX;
+        let mut previous = self.conversation_signature().await?;
+        loop {
+            sleep(CONVERSATION_GAP).await;
+            let current = self.conversation_signature().await?;
+            if current == previous && !current.loading {
+                break;
+            }
+            if Instant::now() >= end {
+                warn!("the conversation did not settle in 30 s; going on");
+                break;
+            }
+            previous = current;
+        }
+        self.clear_draft().await?;
+        let sources = self.evaluate(selectors::GALLERY_SOURCES_SCRIPT).await?;
+        Ok(serde_json::from_value(sources)
+            .map_err(|error| format!("Could not read the existing images: {error}"))?)
+    }
+
+    async fn conversation_signature(&self) -> Result<Signature, String> {
+        let value = self
+            .evaluate(&selectors::conversation_signature_script())
+            .await?;
+        serde_json::from_value(value)
+            .map_err(|error| format!("Could not read the conversation: {error}"))
+    }
+
     /// `start` already opened the home URL; reload it only if the page landed on an old chat.
-    async fn ensure_new_chat(&mut self) -> Result<(), String> {
+    async fn ensure_new_chat(&mut self) -> Result<(), FlowError> {
         let path = self.evaluate("location.pathname").await?;
         if path.as_str().is_some_and(|path| path.starts_with("/c/")) {
             let home = self.url.clone();
@@ -167,49 +313,40 @@ impl BrowserSession {
 
     /// Switches to Chat mode when its toggle exists and is not pressed.
     async fn ensure_chat_mode(&self) -> Result<(), String> {
-        let Some(point) = self.find_point(selectors::CHAT_MODE_FINDER).await? else {
+        let Some(toggle) = self.try_locate(Element::ChatMode, true).await? else {
             info!("no Chat/Work toggle on the page; keeping the current mode");
             return Ok(());
         };
-        if point.pressed.as_deref() == Some("false") {
-            self.cdp()?.click_at(point.x, point.y).await?;
+        if let (Some((x, y)), Some("false")) = (toggle.point, toggle.pressed.as_deref()) {
+            self.cdp()?.click_at(x, y).await?;
             sleep(MODE_SETTLE).await;
         }
         Ok(())
     }
 
     /// `+` → "Create image" (trusted clicks), then the pill must show in the composer.
-    async fn choose_create_image(&self) -> Result<(), String> {
+    async fn choose_create_image(&self, wait: Duration) -> Result<(), FlowError> {
         for attempt in 1..=CREATE_IMAGE_ATTEMPTS {
-            self.click_when_found(
-                selectors::PLUS_SELECTOR,
-                &selectors::plus_finder(),
-                STEP_WAIT,
-            )
-            .await?;
-            match self
-                .click_when_found(
-                    selectors::CREATE_IMAGE_ITEM,
-                    selectors::CREATE_IMAGE_FINDER,
-                    STEP_WAIT,
-                )
-                .await
-            {
-                Ok(()) => break,
+            self.click_element(Element::Plus, wait).await?;
+            match self.click_element(Element::CreateImageItem, wait).await {
+                Ok(_) => break,
                 Err(error) if attempt == CREATE_IMAGE_ATTEMPTS => return Err(error),
                 Err(error) => warn!(%error, "the + menu did not open; clicking + again"),
             }
         }
-        let cdp = self.cdp()?;
         let deadline = Instant::now() + STEP_WAIT;
         loop {
-            if cdp.evaluate(&selectors::create_image_pill_script()).await? == Value::Bool(true) {
+            if self
+                .try_locate(Element::CreateImagePill, false)
+                .await?
+                .is_some()
+            {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                return Err(format!(
-                    "seletor `{}` não encontrado: o modo imagem não ativou",
-                    selectors::CREATE_IMAGE_PILL
+                return Err(FlowError::new(
+                    ErrorKind::ElementNotFound,
+                    "elemento `create_image_pill` não encontrado: o modo imagem não ativou",
                 ));
             }
             sleep(Duration::from_millis(250)).await;
@@ -218,7 +355,11 @@ impl BrowserSession {
 
     /// Polls once per second until the generation ends; returns the chat URL. The overall
     /// deadline is enforced by the caller (`generate`).
-    async fn wait_generation(&self, progress: &impl Fn(&str)) -> Result<String, String> {
+    async fn wait_generation(
+        &self,
+        progress: &impl Fn(&str),
+        baseline: &[String],
+    ) -> Result<String, FlowError> {
         let cdp = self.cdp()?;
         let sent = Instant::now();
         let mut tracker = EndTracker::default();
@@ -226,26 +367,48 @@ impl BrowserSession {
         loop {
             sleep(POLL_INTERVAL).await;
             progress(&format!("gerando… {}s", sent.elapsed().as_secs()));
-            let value = match cdp.evaluate(&selectors::poll_script()).await {
+            let value = match cdp.evaluate(&selectors::poll_script(baseline)).await {
                 Ok(value) => value,
                 Err(error) => {
                     errors += 1;
                     if errors >= MAX_POLL_ERRORS {
-                        return Err(error);
+                        return Err(error.into());
                     }
                     continue;
                 }
             };
             errors = 0;
-            let state: PollState = serde_json::from_value(value)
+            let mut state: PollState = serde_json::from_value(value)
                 .map_err(|error| format!("Could not read the generation state: {error}"))?;
+            self.poll_fallbacks(&mut state).await;
             match tracker.observe(&state, sent.elapsed()) {
                 Outcome::Continue => {}
                 Outcome::Done => return Ok(state.url),
                 Outcome::NoImage => {
                     let text = self.evaluate(selectors::MAIN_TEXT_SCRIPT).await?;
-                    return Err(refusal_message(text.as_str().unwrap_or_default()));
+                    return Err(FlowError::new(
+                        ErrorKind::NoImage,
+                        refusal_message(text.as_str().unwrap_or_default()),
+                    ));
                 }
+            }
+        }
+    }
+}
+
+impl BrowserSession {
+    /// The poll script only knows the css selectors; when it sees neither Stop nor images, the
+    /// accessibility tree gets a look (best effort: a CDP error keeps the css reading).
+    async fn poll_fallbacks(&self, state: &mut PollState) {
+        if !state.generating {
+            if let Ok(Some(_)) = self.find_by(Element::Stop, Strategy::Aria).await {
+                self.note_strategy(Element::Stop, Strategy::Aria);
+                state.generating = true;
+            }
+        }
+        if !state.generating && state.image_count == 0 {
+            if let Ok(sources) = self.aria_image_sources().await {
+                state.image_count = sources.len();
             }
         }
     }

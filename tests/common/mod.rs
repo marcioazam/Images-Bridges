@@ -8,10 +8,14 @@ use std::{
     net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
     sync::mpsc::{channel, Receiver, RecvTimeoutError},
     thread,
     time::{Duration, Instant},
 };
+
+/// Sends the fixture page accepted: it fetches `/__sent` once per accepted send.
+pub static FIXTURE_SENDS: AtomicUsize = AtomicUsize::new(0);
 
 const FIXTURE: &str = include_str!("../fixtures/fake-chatgpt.html");
 
@@ -31,6 +35,13 @@ pub fn start_fixture_server() -> u16 {
                         Ok(0) | Err(_) => return,
                         Ok(count) => seen.extend_from_slice(&chunk[..count]),
                     }
+                }
+                if seen.starts_with(b"GET /__sent") {
+                    FIXTURE_SENDS.fetch_add(1, Ordering::SeqCst);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    return;
                 }
                 let body = FIXTURE.as_bytes();
                 let head = format!(
@@ -94,6 +105,11 @@ pub struct McpClient {
 impl McpClient {
     /// `home`/`url` of `None` leave the server on its real defaults (live test only).
     pub fn spawn(home: Option<&Path>, url: Option<&str>) -> Self {
+        Self::spawn_with(home, url, &[])
+    }
+
+    /// Like `spawn`, with extra env applied last (they override the isolation defaults).
+    pub fn spawn_with(home: Option<&Path>, url: Option<&str>, envs: &[(&str, &str)]) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_azam-images-bridge"));
         command
             .arg("serve")
@@ -101,13 +117,29 @@ impl McpClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         match home {
-            Some(home) => command.env("AZAM_IMAGES_HOME", home),
+            // State (calls.jsonl, logs, artifacts) stays inside the temp home.
+            Some(home) => command
+                .env("AZAM_IMAGES_HOME", home)
+                .env("XDG_STATE_HOME", home.join("state")),
             None => command.env_remove("AZAM_IMAGES_HOME"),
         };
         match url {
             Some(url) => command.env("AZAM_IMAGES_URL", url),
             None => command.env_remove("AZAM_IMAGES_URL"),
         };
+        // Fixture tests never reach a collector or the desktop display, whatever the host env.
+        for key in [
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            "OTEL_SDK_DISABLED",
+            "AZAM_IMAGES_XVFB_WAIT",
+        ] {
+            command.env_remove(key);
+        }
+        command.env("AZAM_IMAGES_DISPLAY", ":94");
+        for (key, value) in envs {
+            command.env(key, value);
+        }
         let mut child = command.spawn().expect("spawn azam-images-bridge serve");
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -129,7 +161,15 @@ impl McpClient {
 
     /// Spawn + `initialize` + `notifications/initialized`; returns the client and the result.
     pub fn start(home: Option<&Path>, url: Option<&str>) -> (Self, Value) {
-        let mut client = Self::spawn(home, url);
+        Self::start_with(home, url, &[])
+    }
+
+    pub fn start_with(
+        home: Option<&Path>,
+        url: Option<&str>,
+        envs: &[(&str, &str)],
+    ) -> (Self, Value) {
+        let mut client = Self::spawn_with(home, url, envs);
         let init = client.request(
             "initialize",
             json!({
@@ -153,12 +193,23 @@ impl McpClient {
         self.send(&json!({"jsonrpc": "2.0", "method": method}));
     }
 
-    /// Sends a request and reads until its response, collecting progress notifications. The
-    /// `result` of a JSON-RPC error response is the whole `error` object under key `error`.
-    pub fn request(&mut self, method: &str, params: Value, wait: Duration) -> CallOutcome {
+    /// Sends a request without waiting; returns its id.
+    pub fn begin(&mut self, method: &str, params: Value) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        id
+    }
+
+    /// Sends a request and reads until its response, collecting progress notifications. The
+    /// `result` of a JSON-RPC error response is the whole `error` object under key `error`.
+    pub fn request(&mut self, method: &str, params: Value, wait: Duration) -> CallOutcome {
+        let id = self.begin(method, params);
+        self.finish(id, method, wait)
+    }
+
+    /// Reads until the response to request `id`.
+    pub fn finish(&mut self, id: u64, method: &str, wait: Duration) -> CallOutcome {
         let end = Instant::now() + wait;
         let mut progress = Vec::new();
         loop {
@@ -184,6 +235,48 @@ impl McpClient {
                 return CallOutcome { result, progress };
             }
         }
+    }
+
+    /// Starts `generate_image` without waiting (for cancel tests); returns the request id.
+    pub fn begin_generate(&mut self, prompt: &str, timeout_seconds: u64) -> u64 {
+        self.begin(
+            "tools/call",
+            json!({
+                "name": "generate_image",
+                "arguments": {"prompt": prompt, "timeout_seconds": timeout_seconds},
+                "_meta": {"progressToken": "tok-cancel"}
+            }),
+        )
+    }
+
+    /// `notifications/cancelled` for an in-flight request.
+    pub fn cancel(&mut self, request_id: u64) {
+        self.send(&json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {"requestId": request_id, "reason": "test"}
+        }));
+    }
+
+    /// Sends SIGTERM to the server process.
+    pub fn terminate(&self) {
+        let status = Command::new("kill")
+            .args(["-TERM", &self.child.id().to_string()])
+            .status()
+            .expect("run kill");
+        assert!(status.success(), "kill -TERM failed");
+    }
+
+    /// Waits for the server to exit on its own; `None` on timeout.
+    pub fn wait_exit(&mut self, wait: Duration) -> Option<std::process::ExitStatus> {
+        let end = Instant::now() + wait;
+        while Instant::now() < end {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                return Some(status);
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        None
     }
 
     pub fn tools_list(&mut self) -> Value {
@@ -272,6 +365,39 @@ pub fn assert_no_process_with(needle: &str) {
             "leftover processes for {needle}: {found:#?}"
         );
         thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// State dir of a server started with `home` (see `McpClient::spawn`).
+pub fn state_dir_of(home: &Path) -> PathBuf {
+    home.join("state/azam-images-bridge")
+}
+
+/// Parsed lines of `calls.jsonl` (empty when absent).
+pub fn call_lines(home: &Path) -> Vec<Value> {
+    fs::read_to_string(state_dir_of(home).join("calls.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+/// Polls until `calls.jsonl` has a line with `outcome` (or panics after `wait`).
+pub fn wait_for_outcome(home: &Path, outcome: &str, wait: Duration) -> Value {
+    let end = Instant::now() + wait;
+    loop {
+        if let Some(line) = call_lines(home)
+            .into_iter()
+            .find(|l| l["outcome"] == outcome)
+        {
+            return line;
+        }
+        assert!(
+            Instant::now() < end,
+            "no calls.jsonl line with outcome {outcome}: {:#?}",
+            call_lines(home)
+        );
+        thread::sleep(Duration::from_millis(100));
     }
 }
 

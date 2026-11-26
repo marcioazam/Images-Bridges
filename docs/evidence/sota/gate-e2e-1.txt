@@ -1,0 +1,5 @@
+nycode: local.env:3 ignored
+Path: `/home/marcio/.local/share/azam-images-bridge/out/1795656141868-2158238-1.png`
+reasoning_effort: `high`
+
+O texto que a ferramenta devolveu não mostrava o `reasoning_effort`. Tirei esse valor do log de chamadas do bridge (`~/.local/state/azam-images-bridge/calls.jsonl`), no registro desta geração.

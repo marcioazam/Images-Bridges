@@ -1,20 +1,35 @@
 mod browser;
+mod chatgpt;
 mod config;
+mod map;
 mod mcp;
-mod probe;
+mod status;
+mod telemetry;
 
 use config::{Config, Paths};
+use map::MapOptions;
 use std::{path::PathBuf, process::ExitCode};
-use tracing_subscriber::EnvFilter;
 
-const USAGE: &str = "usage: azam-images-bridge <serve|login>";
+const USAGE: &str = "usage: azam-images-bridge <serve|login|map|probe|report>";
+const REPORT_USAGE: &str = "usage: azam-images-bridge report [--since <N>(m|h|d)] [--json]";
+const MAP_USAGE: &str =
+    "usage: azam-images-bridge map [--dump <dir>] [--create-image] [--attach <png>] [--open <url>]";
 const PROBE_USAGE: &str = "usage: azam-images-bridge probe --dump <dir> [--click-plus]";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Serve,
     Login,
-    Probe { dir: PathBuf, click_plus: bool },
+    Map(MapOptions),
+    Report {
+        since: String,
+        json: bool,
+    },
+    /// Alias kept for the old flags.
+    Probe {
+        dir: PathBuf,
+        click_plus: bool,
+    },
 }
 
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
@@ -22,6 +37,38 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
     match args.next().as_deref() {
         Some("serve") if args.next().is_none() => Ok(Command::Serve),
         Some("login") if args.next().is_none() => Ok(Command::Login),
+        Some("map") => {
+            let mut options = MapOptions::default();
+            while let Some(argument) = args.next() {
+                let mut value = || args.next().ok_or(MAP_USAGE);
+                match argument.as_str() {
+                    "--dump" => options.dump = Some(PathBuf::from(value()?)),
+                    "--create-image" => options.create_image = true,
+                    "--attach" => options.attach = Some(PathBuf::from(value()?)),
+                    "--open" => {
+                        let url = value()?;
+                        if !(url.starts_with("https://") || url.starts_with("http://")) {
+                            return Err(MAP_USAGE.to_owned());
+                        }
+                        options.open = Some(url);
+                    }
+                    _ => return Err(MAP_USAGE.to_owned()),
+                }
+            }
+            Ok(Command::Map(options))
+        }
+        Some("report") => {
+            let (mut since, mut json) = (telemetry::report::DEFAULT_SINCE.to_owned(), false);
+            while let Some(argument) = args.next() {
+                match argument.as_str() {
+                    "--since" => since = args.next().ok_or(REPORT_USAGE)?,
+                    "--json" => json = true,
+                    _ => return Err(REPORT_USAGE.to_owned()),
+                }
+            }
+            telemetry::report::parse_since(&since)?;
+            Ok(Command::Report { since, json })
+        }
         Some("probe") => {
             let (mut dir, mut click_plus) = (None, false);
             while let Some(argument) = args.next() {
@@ -40,45 +87,62 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
     }
 }
 
-/// stdout belongs to the MCP protocol in `serve`: every log goes to stderr.
-fn init_logging() {
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("azam_images_bridge=info,warn")),
-        )
-        .with_ansi(false)
-        .init();
-}
-
 #[tokio::main]
 async fn main() -> ExitCode {
-    init_logging();
-    let command = match parse_args(std::env::args()) {
-        Ok(command) => command,
+    // One CryptoProvider (ring) before any TLS use; Err means one is already installed.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let telemetry = telemetry::init();
+    let code = match parse_args(std::env::args()) {
+        Ok(command) => match run(command).await {
+            Ok(Exit::Normal) => ExitCode::SUCCESS,
+            Ok(Exit::Signalled) => {
+                telemetry.shutdown().await;
+                // Exit now: a pending stdin read would keep the runtime from shutting down.
+                std::process::exit(0);
+            }
+            Err(message) => {
+                eprintln!("azam-images-bridge: {message}");
+                ExitCode::FAILURE
+            }
+        },
         Err(message) => {
             eprintln!("{message}");
-            return ExitCode::from(2);
+            ExitCode::from(2)
         }
     };
-    match run(command).await {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("azam-images-bridge: {message}");
-            ExitCode::FAILURE
-        }
-    }
+    telemetry.shutdown().await;
+    code
 }
 
-async fn run(command: Command) -> Result<(), String> {
+enum Exit {
+    Normal,
+    /// `serve` stopped on SIGTERM/SIGINT with the stdio read still pending.
+    Signalled,
+}
+
+async fn run(command: Command) -> Result<Exit, String> {
+    // Reads only calls.jsonl: no browser config, no profile directory.
+    if let Command::Report { since, json } = &command {
+        return telemetry::report::run_report(since, *json).map(|()| Exit::Normal);
+    }
     let config = Config::from_env()?;
     let paths = Paths::from_env()?;
     browser::ensure_private_dir(&paths.home)?;
     match command {
-        Command::Login => browser::run_login(&config, &paths).await,
-        Command::Probe { dir, click_plus } => probe::run(&config, &paths, &dir, click_plus).await,
-        Command::Serve => mcp::serve(config, paths).await,
+        Command::Login => browser::run_login(&config, &paths)
+            .await
+            .map(|()| Exit::Normal),
+        Command::Map(options) => map::run_map(&config, &paths, &options)
+            .await
+            .map(|()| Exit::Normal),
+        Command::Report { .. } => unreachable!("handled above"),
+        Command::Probe { dir, click_plus } => map::run_probe(&config, &paths, &dir, click_plus)
+            .await
+            .map(|()| Exit::Normal),
+        Command::Serve => match mcp::serve(config, paths).await? {
+            mcp::ServeEnd::Closed => Ok(Exit::Normal),
+            mcp::ServeEnd::Signalled => Ok(Exit::Signalled),
+        },
     }
 }
 
@@ -101,6 +165,54 @@ mod tests {
                 click_plus: true
             })
         );
+        assert_eq!(
+            parse(&["x", "map"]),
+            Ok(Command::Map(MapOptions::default()))
+        );
+        assert_eq!(
+            parse(&[
+                "x",
+                "map",
+                "--dump",
+                "/tmp/d",
+                "--create-image",
+                "--attach",
+                "/tmp/a.png",
+                "--open",
+                "http://127.0.0.1:1/?mode=nocss"
+            ]),
+            Ok(Command::Map(MapOptions {
+                dump: Some("/tmp/d".into()),
+                create_image: true,
+                attach: Some("/tmp/a.png".into()),
+                open: Some("http://127.0.0.1:1/?mode=nocss".into()),
+            }))
+        );
+        assert!(parse(&["x", "map", "--dump"]).is_err());
+        assert!(parse(&["x", "map", "--open", "file:///etc/passwd"]).is_err());
+        assert!(parse(&["x", "map", "--bogus"]).is_err());
+        assert_eq!(
+            parse(&["x", "report"]),
+            Ok(Command::Report {
+                since: "24h".into(),
+                json: false
+            })
+        );
+        assert_eq!(
+            parse(&["x", "report", "--json", "--since", "30m"]),
+            Ok(Command::Report {
+                since: "30m".into(),
+                json: true
+            })
+        );
+        for bad in [
+            &["x", "report", "--since"][..],
+            &["x", "report", "--since", "24"],
+            &["x", "report", "--since", "0h"],
+            &["x", "report", "--bogus"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
         assert!(parse(&["x"]).is_err());
         assert!(parse(&["x", "serve", "extra"]).is_err());
         assert!(parse(&["x", "probe"]).is_err());
