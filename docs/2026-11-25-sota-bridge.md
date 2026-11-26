@@ -245,7 +245,10 @@ Donos por arquivo (sequência serializa sobreposições)
 | 5 | 14 | `live_reference…` 1ª parte: referência anexada | OK em 58,8 s, high, attach 1.169 ms, call_id `01a2155e-cd6a-70b8-bd22-a57c98e7e13f` |
 | — | 14 | `live_reference…` continuação: `plus` não encontrado em 5 s (conversa ainda carregando imagens), call_id `01a2155f…` | não conta (sem envio) |
 
-Usadas: 5/10. Restantes: 5.
+| 6 | 14 | `live_reference…` 1ª parte em 10db4d1 | OK em 30,0 s, high, call_id `01a21570-1135-7195-b1dd-d523936104fa` |
+| 7 | 14 | `live_reference…` continuação no `chat_url` | OK em 33,6 s, high, new_chat 3.188 ms, call_id `01a21570-86ac-7410-aaa3-e58ad4bcba4e` |
+
+Usadas: 7/10. Restantes: 3.
 
 ## Surpresas
 - 2026-11-25 (tarefa 8): o erro do composer não depende só do tamanho: a 1ª falha (raposa) tinha 207 chars; falhas com 207, 1.400, 1.827 e 515 chars; sucesso com 87.
