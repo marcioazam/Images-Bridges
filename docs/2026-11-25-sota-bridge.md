@@ -227,7 +227,7 @@ Donos por arquivo (sequência serializa sobreposições)
 - [x] 13. Skill azam-images e registro no nycode
 - [x] 14. Gate final único
 - [x] 15. Revisão do plano executado
-- [ ] 16. Entrega e captura no IA-Brain
+- [x] 16. Entrega e captura no IA-Brain
 
 ## Ledger live (D4: máx. 10 gerações)
 | # | tarefa | prompt/caso | resultado |
@@ -328,3 +328,8 @@ Só-live (parte real): AC1 (envio/geração real), AC3 (unit Xvfb real), AC9/AC1
 - `pgrep` do perfil vazio; `xdotool` em `:0`: nenhuma janela Chrome do perfil azam.
 - Achado não bloqueante: o cliente nycode só mostra o texto do resultado; `reasoning_effort`, width e height estão apenas no `structuredContent`, e o agente os tirou de `calls.jsonl`/`file`. Follow-up: incluí-los no texto (exige dividir `src/mcp.rs`, que está em 800 linhas).
 
+
+### Entrega (tarefa 16)
+
+- IA-Brain: `Projects/azam/azam-images-bridge.md` recebeu 5 seções (captura `azam-sota-bridge-2026-11-26`, 4.994 B).
+- Entrega: PR squash de `feat/sota-bridge` para `main` via git-delivery; sem CI remoto no repo (sem `.github/workflows`), gate local na head 10db4d1 (só docs depois).
