@@ -38,13 +38,17 @@ const REFUSAL_MAX_CHARS: usize = 500;
 const CREATE_IMAGE_ATTEMPTS: u32 = 2;
 /// An existing conversation counts as hydrated after two equal readings this far apart.
 const CONVERSATION_GAP: Duration = Duration::from_millis(500);
-const CONVERSATION_SETTLE_MAX: Duration = Duration::from_secs(15);
+const CONVERSATION_SETTLE_MAX: Duration = Duration::from_secs(30);
+/// `+` and "Create image" wait this long in an existing conversation (the page hydrates late).
+const CONVERSATION_STEP_WAIT: Duration = Duration::from_secs(15);
 
 /// What an existing conversation shows (turns and gallery images); see `conversation_signature_script`.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 struct Signature {
     turns: u64,
     images: u64,
+    /// "Loading images…" or an image placeholder is still on the page.
+    loading: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -161,6 +165,11 @@ impl BrowserSession {
         // Sent text = the user's prompt + the English suffix of the options (not counted
         // toward the 4000 chars).
         let text = format!("{prompt}{}", options::prompt_suffix(options));
+        let step_wait = if options.conversation_path.is_some() {
+            CONVERSATION_STEP_WAIT
+        } else {
+            STEP_WAIT
+        };
         let baseline = match &options.conversation_path {
             Some(path) => {
                 progress("abrindo a conversa…");
@@ -174,7 +183,7 @@ impl BrowserSession {
         steps.run("chat_mode", self.ensure_chat_mode()).await?;
         progress("escolhendo Create image…");
         steps
-            .run("create_image", self.choose_create_image())
+            .run("create_image", self.choose_create_image(step_wait))
             .await?;
         progress("ajustando o esforço de raciocínio…");
         let effort = steps.run("reasoning", self.ensure_reasoning()).await?;
@@ -188,7 +197,7 @@ impl BrowserSession {
             if pill && !self.composer_state().await?.pill {
                 warn!("the attachment removed the Create image pill; choosing it again");
                 steps
-                    .run("create_image", self.choose_create_image())
+                    .run("create_image", self.choose_create_image(step_wait))
                     .await?;
             }
         }
@@ -198,7 +207,7 @@ impl BrowserSession {
             // clear, choose Create image again and type once more.
             steps.run("new_chat", self.clear_draft()).await?;
             steps
-                .run("create_image", self.choose_create_image())
+                .run("create_image", self.choose_create_image(step_wait))
                 .await?;
             if steps.run("type", self.type_prompt(&text)).await? == Typed::Dirty {
                 return Err(FlowError::new(
@@ -246,7 +255,7 @@ impl BrowserSession {
     }
 
     /// Continues an existing conversation (SOTA-AC12): navigates to it, waits until it is
-    /// hydrated (turns and images equal in two readings 500 ms apart), clears the composer
+    /// hydrated (turns and images equal in two readings 500 ms apart, no image placeholder left, 30 s cap), clears the composer
     /// draft like `new_chat` does and returns every image `src` already in it; only images
     /// outside that set are downloaded.
     async fn open_conversation(&mut self, path: &str) -> Result<Vec<String>, FlowError> {
@@ -266,14 +275,12 @@ impl BrowserSession {
         loop {
             sleep(CONVERSATION_GAP).await;
             let current = self.conversation_signature().await?;
-            if current == previous {
+            if current == previous && !current.loading {
                 break;
             }
             if Instant::now() >= end {
-                return Err(FlowError::new(
-                    ErrorKind::Internal,
-                    "a conversa não estabilizou em 15 s",
-                ));
+                warn!("the conversation did not settle in 30 s; going on");
+                break;
             }
             previous = current;
         }
@@ -318,13 +325,10 @@ impl BrowserSession {
     }
 
     /// `+` → "Create image" (trusted clicks), then the pill must show in the composer.
-    async fn choose_create_image(&self) -> Result<(), FlowError> {
+    async fn choose_create_image(&self, wait: Duration) -> Result<(), FlowError> {
         for attempt in 1..=CREATE_IMAGE_ATTEMPTS {
-            self.click_element(Element::Plus, STEP_WAIT).await?;
-            match self
-                .click_element(Element::CreateImageItem, STEP_WAIT)
-                .await
-            {
+            self.click_element(Element::Plus, wait).await?;
+            match self.click_element(Element::CreateImageItem, wait).await {
                 Ok(_) => break,
                 Err(error) if attempt == CREATE_IMAGE_ATTEMPTS => return Err(error),
                 Err(error) => warn!(%error, "the + menu did not open; clicking + again"),

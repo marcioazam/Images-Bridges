@@ -178,6 +178,11 @@ impl BrowserSession {
         loop {
             let with_key = key_allowed(started.elapsed(), wait);
             if let Some(located) = self.try_locate(element, with_key).await? {
+                info!(
+                    element = element.name(),
+                    waited_ms = started.elapsed().as_millis() as u64,
+                    "element located after waiting"
+                );
                 return Ok(located);
             }
             if started.elapsed() >= wait {

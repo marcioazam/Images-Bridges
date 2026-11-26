@@ -130,7 +130,7 @@ return {{
   url: location.href,
   composer_text: state.text,
   stop_visible: all({stops}).some(visible),
-  user_turns: document.querySelectorAll('[data-message-author-role="user"]').length,
+  user_turns: document.querySelectorAll('[data-message-author-role="user"], [data-markdown-text-tone="user-message"], .rich-text-user-turn').length,
   send_visible: sends.length > 0,
   send_disabled: sends.length > 0 && sends.every((element) => element.disabled)
 }};"#,
@@ -253,7 +253,8 @@ pub const GALLERY_SOURCES_SCRIPT: &str = r#"[...new Set([...document.querySelect
 /// `{turns, images}`: what an existing conversation shows; two equal readings mean it hydrated.
 pub fn conversation_signature_script() -> String {
     script(
-        r#"return { turns: document.querySelectorAll('[data-message-author-role]').length, images: document.querySelectorAll('[data-testid="generated-image-gallery"] img').length };"#
+        r#"const loading = [...document.querySelectorAll('[role="status"]')].some((node) => /Loading images|Carregando imagens/i.test(node.textContent || '')) || document.querySelector('[data-response-body] [class*="Placeholder-"]') !== null;
+return { turns: document.querySelectorAll('[data-message-author-role], [data-markdown-text-tone="user-message"], .rich-text-user-turn').length, images: document.querySelectorAll('[data-testid="generated-image-gallery"] img').length, loading };"#
             .to_owned(),
     )
 }
@@ -624,6 +625,7 @@ pub fn element_spec(element: Element) -> ElementSpec {
         Element::UserTurn => spec(
             &[
                 Sel(r#"[data-message-author-role="user"]"#),
+                Sel(r#"[data-markdown-text-tone="user-message"]"#),
                 Sel(r#"[data-testid="user-message"]"#),
                 Sel(r#"article[data-turn="user"]"#),
             ],
