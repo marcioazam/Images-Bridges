@@ -237,7 +237,11 @@ Donos por arquivo (sequência serializa sobreposições)
 | — | 9 | validação do 1º fix (952ede8): falhou ANTES do envio (`não consegui limpar um rascunho antigo`, call_id `01a214e3…`): não conta | — |
 | 2 | 9 | validação do 2º fix (8f58e9f), mesmo prompt deer 1.827 chars | OK em 92,3 s: 1 PNG 1.379.602 bytes, send 834 ms, call_id `01a214ec-593c-76df-873d-ae03f27f1a00`, chat `/c/6b076788-…` |
 
-Usadas: 2/10. Restantes para a tarefa 14: 8.
+| — | 14 | `live_long_prompt…`: a própria asserção de tamanho (<1.500 chars) falhou antes de enviar | não conta |
+| — | 14 | `live_reference_then_continuation`: `attach_failed` em 60 s antes de digitar (preview não reconhecido; anexo entrou), call_id `01a2153d…` | não conta |
+| 3 | 14 | `live_wide_transparent_image` 16:9 + transparente | OK em 48,2 s, `reasoning_effort=high`, call_id `01a2153e-ab34-74f5-abf8-4d5cd221feba` |
+
+Usadas: 3/10. Restantes: 7.
 
 ## Surpresas
 - 2026-11-25 (tarefa 8): o erro do composer não depende só do tamanho: a 1ª falha (raposa) tinha 207 chars; falhas com 207, 1.400, 1.827 e 515 chars; sucesso com 87.
