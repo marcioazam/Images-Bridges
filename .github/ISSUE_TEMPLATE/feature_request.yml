@@ -1,0 +1,35 @@
+name: Feature request
+description: Propor uma capacidade nova ou uma melhoria.
+labels: ["type: feature"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problema
+      description: O que não dá para fazer hoje e por que importa.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposta
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Critérios de aceite
+      description: Resultados observáveis que mostram que está pronto.
+      placeholder: |
+        - Dado ..., quando ..., então ...
+    validations:
+      required: true
+  - type: textarea
+    id: risk
+    attributes:
+      label: Risco e contrato
+      description: Muda o contrato MCP, aumenta gerações reais ou o risco de ToS? Diga "nenhum" se não.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas consideradas
