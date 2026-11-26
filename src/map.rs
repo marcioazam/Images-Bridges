@@ -242,7 +242,7 @@ async fn attach(session: &BrowserSession, png: &Path) -> Result<(), String> {
     let input = cdp
         .call(
             "Runtime.evaluate",
-            json!({"expression": "document.querySelector('input[type=\"file\"]')"}),
+            json!({"expression": crate::chatgpt::selectors::FILE_INPUT_FINDER}),
         )
         .await?;
     let object_id = input["result"]["objectId"]

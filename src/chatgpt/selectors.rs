@@ -14,6 +14,9 @@ pub const COMPOSER_SELECTORS: &[&str] = &[
 /// The real pill (`contenteditable=false` inside the composer's `<p>`), confirmed 2026-11-25.
 pub const CREATE_IMAGE_PILL_SELECTOR: &str = r#"[data-system-hint-type="picture_v2"]"#;
 pub const REASONING_CONTROL_SELECTOR: &str = r#"button[aria-label="Select ChatGPT model"]"#;
+/// Preferred: the stable data attribute (its `data-selected-reasoning-effort` holds the level).
+pub const REASONING_TARGET_SELECTOR: &str =
+    r#"button[data-composer-navigation-target="reasoning"]"#;
 pub const REASONING_SLIDER_SELECTOR: &str = r#"[role="menu"] span[role="slider"]"#;
 pub const PLUS_SELECTOR: &str = r#"button[aria-label="Add files and more"]"#;
 pub const GALLERY_IMAGE_SELECTOR: &str = r#"[data-testid="generated-image-gallery"] img"#;
@@ -185,7 +188,8 @@ const generated = () => {{
     )
 }
 
-/// Text of the reasoning button (the current level), or null when no css selector matches.
+/// `{effort, text}` of the reasoning button (`data-selected-reasoning-effort` and its text),
+/// or null when no css selector matches.
 pub fn reasoning_label_script() -> String {
     let selectors: Vec<&str> = element_spec(Element::ReasoningControl)
         .css
@@ -196,7 +200,7 @@ pub fn reasoning_label_script() -> String {
         })
         .collect();
     script(format!(
-        "const button = firstVisible({});\nreturn button ? (button.innerText || '').trim() : null;",
+        "const button = firstVisible({});\nreturn button ? {{ effort: button.getAttribute('data-selected-reasoning-effort'), text: (button.innerText || '').trim() }} : null;",
         js_list(&selectors)
     ))
 }
@@ -213,23 +217,32 @@ return Number.isFinite(now) && Number.isFinite(max) ? {{ now, max }} : null;"#,
     ))
 }
 
-/// The `input[type=file]` to hand files to (hidden): the one accepting images, else the first.
-pub const FILE_INPUT_FINDER: &str = "(() => { const inputs = [...document.querySelectorAll('input[type=\"file\"]')]; return inputs.find((input) => /image/i.test(input.accept || '')) || inputs[0] || null; })()";
+/// The `input[type=file]` to hand files to (hidden); the camera input (`capture`) never
+/// qualifies. Order: `Attach photos`, a multiple `image/*` one, any that accepts images, the first.
+pub const FILE_INPUT_FINDER: &str = "(() => { const inputs = [...document.querySelectorAll('input[type=\"file\"]')].filter((input) => !input.hasAttribute('capture')); return inputs.find((input) => input.getAttribute('aria-label') === 'Attach photos') || inputs.find((input) => input.multiple && (input.accept || '') === 'image/*') || inputs.find((input) => /image/i.test(input.accept || '')) || inputs[0] || null; })()";
 
-/// `{previews, busy}` of the composer form: the attachment previews seen by each candidate
-/// (testid, blob images, "Remove file" buttons; the smallest non-zero count wins, so a nested
-/// match cannot fake a preview) and whether a spinner is showing.
+/// `{previews, busy}`. Real UI (2026-11-25): attachments live in `[data-composer-attachments]`,
+/// one `div.composer-attachment-surface` each (its inner `span` shares the class), and a spinner
+/// (`aria-busy`, progressbar or `.animate-spin`) inside that area means the upload is pending.
+/// Without the area: the smallest non-zero count of testids, blob images and "Remove …"
+/// buttons in the composer form, and any visible spinner there.
 pub fn attach_state_script() -> String {
     script(
-        r#"const composer = firstVisible(['[contenteditable="true"][role="textbox"]', '#prompt-textarea', 'textarea']);
+        r#"const spinner = '[aria-busy="true"], [role="progressbar"], .animate-spin';
+const area = document.querySelector('[data-composer-attachments]');
+if (area) {
+  const surfaces = area.querySelectorAll('div.composer-attachment-surface').length;
+  const removes = area.querySelectorAll('button[aria-label^="Remove " i], button[aria-label^="Remover " i]').length;
+  return { previews: surfaces || removes, busy: [...area.querySelectorAll(spinner)].some(visible) };
+}
+const composer = firstVisible(['[contenteditable="true"][role="textbox"]', '#prompt-textarea', 'textarea']);
 const scope = (composer && composer.closest('form')) || document.body;
 const counts = [
   scope.querySelectorAll('[data-testid*="attachment"], [data-testid*="file-thumbnail"]').length,
   scope.querySelectorAll('img[src^="blob:"]').length,
-  scope.querySelectorAll('button[aria-label*="Remove file" i], button[aria-label*="Remover arquivo" i]').length
+  scope.querySelectorAll('button[aria-label^="Remove " i], button[aria-label^="Remover " i]').length
 ].filter((count) => count > 0);
-const busy = [...scope.querySelectorAll('[role="progressbar"], [aria-busy="true"]')].some(visible);
-return { previews: counts.length ? Math.min(...counts) : 0, busy };"#
+return { previews: counts.length ? Math.min(...counts) : 0, busy: [...scope.querySelectorAll(spinner)].some(visible) };"#
             .to_owned(),
     )
 }
@@ -547,8 +560,9 @@ pub fn element_spec(element: Element) -> ElementSpec {
             hidden_ok: true,
             ..spec(
                 &[
-                    Sel(r#"input[type="file"]"#),
-                    Sel(r#"input[type="file"][accept*="image"]"#),
+                    Sel(r#"input[type="file"][aria-label="Attach photos"]"#),
+                    Sel(r#"input[type="file"][accept="image/*"][multiple]:not([capture])"#),
+                    Sel(r#"input[type="file"]:not([capture])"#),
                 ],
                 &[containing!(
                     "button",
@@ -558,6 +572,7 @@ pub fn element_spec(element: Element) -> ElementSpec {
         },
         Element::UploadPreview => spec(
             &[
+                Sel(r#"[data-composer-attachments] div.composer-attachment-surface"#),
                 Sel(r#"[data-testid*="attachment"]"#),
                 Sel(r#"[data-testid*="file-thumbnail"]"#),
             ],
@@ -570,6 +585,7 @@ pub fn element_spec(element: Element) -> ElementSpec {
         // menu holds the "Power" item and a `span[role=slider]` (docs/chatgpt-element-map.md).
         Element::ReasoningControl => spec(
             &[
+                Sel(REASONING_TARGET_SELECTOR),
                 Sel(REASONING_CONTROL_SELECTOR),
                 Sel(r#"button[aria-label*="reasoning" i]"#),
                 Sel(r#"button[aria-label*="raciocínio" i]"#),

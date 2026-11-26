@@ -52,7 +52,15 @@ fn long_prompt() -> String {
         "\nPalette: dark brown body, golden nape, pale yellow beak and feet, dark eye. \
          Pale plain gray ground, no scenery, no typography, no arrows, no gradients, \
          no humans. Markings are crisp pixel clusters, never noisy gradients. Keep the four \
-         views consistent so a voxel modeler can rebuild the large volumes.",
+         views consistent so a voxel modeler can rebuild the large volumes.\n\n\
+         Proportions, in model units (1 unit = 1 pixel of the 16x16 grid): body 6 wide, 5 tall \
+         and 9 long; head 4x4x4 with a hooked beak 2 wide, 1 tall and 2 long; each wing 1 thick, \
+         7 long and 5 wide at the root, folded close to the body in the side view; tail 4 wide, \
+         1 thick and 4 long; legs 1x3x1 with talons 3 wide. Keep every dimension a whole number \
+         of units and the same across the four views.\n\n\
+         Palette (flat colors, at most 8 in total): body #4a2f1a, wing feathers #5c3a1e, golden \
+         nape #d9a521, beak and feet #f2d36b, eye #1b1b1b, ground #c9c9c9. Brand marks: none, \
+         no logos, no watermark and no signature anywhere on the sheet.",
     );
     assert!(prompt.chars().count() >= 1_500, "AC1 needs ≥1500 chars");
     prompt

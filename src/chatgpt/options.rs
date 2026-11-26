@@ -24,7 +24,7 @@ pub const MAX_FILENAME_CHARS: usize = 100;
 pub const ASPECT_RATIOS: [&str; 8] = ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"];
 const CONVERSATION_PREFIX: &str = "https://chatgpt.com/c/";
 const ATTACH_WAIT: Duration = Duration::from_secs(60);
-const ATTACH_POLL: Duration = Duration::from_millis(400);
+const ATTACH_POLL: Duration = Duration::from_millis(500);
 /// Consecutive ready readings before the previews count as settled.
 const ATTACH_STABLE: u32 = 2;
 

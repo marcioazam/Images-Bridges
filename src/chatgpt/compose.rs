@@ -26,6 +26,7 @@ const TYPE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(3);
 const EDGE_CHARS: usize = 80;
 /// ArrowRight presses the effort slider gets (it has 3 levels on the real UI).
 const MAX_SLIDER_PRESSES: u32 = 4;
+const CONTROL_WAIT: Duration = Duration::from_secs(5);
 const MENU_WAIT: Duration = Duration::from_secs(3);
 const LABEL_WAIT: Duration = Duration::from_secs(2);
 const REASONING_POLL: Duration = Duration::from_millis(150);
@@ -408,6 +409,23 @@ impl Reasoning {
     }
 }
 
+/// What the reasoning button shows: the data attribute (preferred) and its text.
+#[derive(Debug, Deserialize)]
+struct ReasoningLabel {
+    effort: Option<String>,
+    text: Option<String>,
+}
+
+impl ReasoningLabel {
+    /// High by the attribute or by the text.
+    fn is_high(&self) -> bool {
+        [&self.effort, &self.text]
+            .into_iter()
+            .flatten()
+            .any(|level| is_high_label(level))
+    }
+}
+
 /// The button text that means the effort is already at its top level.
 pub(super) fn is_high_label(label: &str) -> bool {
     let label = label.trim();
@@ -454,9 +472,14 @@ impl BrowserSession {
         }
     }
 
-    async fn reasoning_label(&self) -> Result<Option<String>, String> {
+    async fn reasoning_is_high(&self) -> Result<bool, String> {
         let label = self.evaluate(&selectors::reasoning_label_script()).await?;
-        Ok(label.as_str().map(str::to_owned))
+        if label.is_null() {
+            return Ok(false);
+        }
+        let label: ReasoningLabel =
+            serde_json::from_value(label).map_err(|error| error.to_string())?;
+        Ok(label.is_high())
     }
 
     async fn reasoning_slider(&self) -> Result<Option<Slider>, String> {
@@ -470,16 +493,19 @@ impl BrowserSession {
     }
 
     async fn set_reasoning_high(&self) -> Result<Reasoning, String> {
-        let Some(control) = self.try_locate(Element::ReasoningControl, false).await? else {
-            warn!("reasoning control not found; reasoning_effort=unavailable");
-            return Ok(Reasoning::Unavailable);
+        // The control may mount after the page loads: wait for it.
+        let control_deadline = Instant::now() + CONTROL_WAIT;
+        let control = loop {
+            if let Some(control) = self.try_locate(Element::ReasoningControl, false).await? {
+                break control;
+            }
+            if Instant::now() >= control_deadline {
+                warn!("reasoning control not found; reasoning_effort=unavailable");
+                return Ok(Reasoning::Unavailable);
+            }
+            sleep(REASONING_POLL).await;
         };
-        if self
-            .reasoning_label()
-            .await?
-            .as_deref()
-            .is_some_and(is_high_label)
-        {
+        if self.reasoning_is_high().await? {
             return Ok(Reasoning::High);
         }
         let (x, y) = control
@@ -509,12 +535,7 @@ impl BrowserSession {
         self.press_key("Escape", "Escape", 27, 0).await?;
         let label_deadline = Instant::now() + LABEL_WAIT;
         loop {
-            if self
-                .reasoning_label()
-                .await?
-                .as_deref()
-                .is_some_and(is_high_label)
-            {
+            if self.reasoning_is_high().await? {
                 return Ok(Reasoning::High);
             }
             if Instant::now() >= label_deadline {
@@ -666,6 +687,18 @@ mod tests {
         assert_eq!(slider_step(0.0, 4.0, 3), SliderStep::PressRight);
         assert_eq!(slider_step(0.0, 4.0, 4), SliderStep::GiveUp);
         assert_eq!(slider_step(4.0, 4.0, 4), SliderStep::AtMax);
+    }
+
+    #[test]
+    fn the_reasoning_label_is_high_by_attribute_or_text() {
+        let label = |effort: Option<&str>, text: &str| super::ReasoningLabel {
+            effort: effort.map(str::to_owned),
+            text: Some(text.to_owned()),
+        };
+        assert!(label(Some("high"), "").is_high());
+        assert!(label(None, "Alta").is_high());
+        assert!(!label(Some("medium"), "Medium").is_high());
+        assert!(!label(None, "").is_high());
     }
 
     #[test]
