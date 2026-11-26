@@ -38,10 +38,14 @@ pub fn display_accepts(display: &str, socket_dir: &Path) -> bool {
 
 /// `systemctl --user start` of the Xvfb unit; the error carries its stderr.
 pub fn systemctl_starter() -> Result<(), String> {
-    let output = Command::new("systemctl")
-        .args(["--user", "start", UNIT])
+    run_starter("systemctl", &["--user", "start", UNIT])
+}
+
+fn run_starter(program: &str, args: &[&str]) -> Result<(), String> {
+    let output = Command::new(program)
+        .args(args)
         .output()
-        .map_err(|error| format!("systemctl: {error}"))?;
+        .map_err(|error| format!("{program}: {error}"))?;
     if output.status.success() {
         Ok(())
     } else {
@@ -87,10 +91,7 @@ where
         ));
         if let Some(error) = start_error {
             message.push_str(&format!(" (systemctl: {error})"));
-            let missing: Vec<&str> = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
-                .into_iter()
-                .filter(|name| std::env::var_os(name).is_none_or(|value| value.is_empty()))
-                .collect();
+            let missing = missing_session_env(|name| std::env::var_os(name));
             if !missing.is_empty() {
                 message.push_str(&format!(
                     "; o ambiente não tem {}, necessário ao systemctl --user",
@@ -104,9 +105,41 @@ where
     Err(message)
 }
 
+/// Session variables `systemctl --user` needs that `lookup` reports unset or empty.
+fn missing_session_env(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<&'static str> {
+    ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
+        .into_iter()
+        .filter(|name| lookup(name).is_none_or(|value| value.is_empty()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn starter_reports_success_stderr_and_a_missing_program() {
+        assert_eq!(run_starter("true", &[]), Ok(()));
+        assert_eq!(
+            run_starter("sh", &["-c", "echo ' unit not found ' >&2; exit 1"]),
+            Err("unit not found".to_owned())
+        );
+        let error = run_starter("/nonexistent/azam-starter", &[]).expect_err("missing");
+        assert!(error.starts_with("/nonexistent/azam-starter: "), "{error}");
+    }
+
+    #[test]
+    fn missing_session_env_lists_unset_and_empty_variables() {
+        assert_eq!(
+            missing_session_env(|name| (name == "XDG_RUNTIME_DIR").then(|| "/run/user/1".into())),
+            vec!["DBUS_SESSION_BUS_ADDRESS"]
+        );
+        assert_eq!(
+            missing_session_env(|_| Some("".into())),
+            vec!["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
+        );
+        assert!(missing_session_env(|_| Some("x".into())).is_empty());
+    }
     use std::{
         os::unix::net::UnixListener,
         sync::{
