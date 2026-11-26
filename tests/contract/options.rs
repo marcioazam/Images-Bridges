@@ -250,6 +250,18 @@ fn an_effort_already_high_is_confirmed_without_clicks() {
     assert_eq!(last_call(home.path())["reasoning_effort"], "high");
 }
 
+/// The control mounts ~1.5 s after the load: the step waits for it instead of giving up.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn a_late_effort_control_is_waited_for() {
+    let (home, mut client) = session("mode=latereasoning");
+    let outcome = generate(&mut client, json!({}));
+    assert!(!outcome.is_error(), "{}", outcome.text());
+    assert_eq!(only_sent()["effort"], "High");
+    assert_eq!(last_call(home.path())["reasoning_effort"], "high");
+}
+
 /// AC18: no control → the prompt goes out anyway with `unavailable`.
 #[test]
 #[ignore = "requer Chrome + Xvfb (DISPLAY)"]

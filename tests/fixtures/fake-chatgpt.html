@@ -13,7 +13,8 @@
   #previews { display: flex; gap: 4px; }
   [role=slider] { display: inline-block; width: 60px; height: 8px; background: #bbb; }
   [role=progressbar] { display: inline-block; width: 12px; height: 12px; background: #999; }
-  .preview { display: flex; align-items: center; gap: 2px; }
+  .composer-attachment-surface { display: inline-flex; align-items: center; gap: 2px; }
+  .animate-spin { display: inline-block; width: 12px; height: 12px; background: #999; }
   [hidden] { display: none !important; }
   img { max-width: 128px; }
   /* growsend: Send starts 90px up and slides down (400 ms) once the prompt is long. */
@@ -30,10 +31,13 @@
 </main>
 <form id="form" onsubmit="return false">
   <button type="button" id="plus" aria-label="Add files and more">+</button>
-  <button type="button" id="reasoning" aria-label="Select ChatGPT model" aria-haspopup="menu" aria-expanded="false">Medium</button>
-  <input type="file" id="file" accept="image/*" multiple hidden>
-  <input type="file" id="decoy" hidden>
-  <div id="previews"></div>
+  <button type="button" id="reasoning" aria-label="Select ChatGPT model" aria-haspopup="menu" aria-expanded="false" data-composer-navigation-target="reasoning" data-selected-reasoning-effort="medium">Medium</button>
+  <!-- Real inputs (2026-11-25): the camera one comes first and must never receive files. -->
+  <input type="file" id="capture" aria-label="Take a photo" accept="image/*" capture="environment" hidden>
+  <input type="file" id="videos" aria-label="Attach photos or videos" accept="image/*,video/*" multiple hidden>
+  <input type="file" id="file" aria-label="Attach photos" accept="image/*" multiple hidden>
+  <input type="file" id="decoy" aria-label="Attach files" multiple hidden>
+  <div id="previews" data-composer-attachments></div>
   <span id="lbl-plus" hidden>Add files and more</span><span id="lbl-send" hidden>Send</span>
   <span id="pillslot"></span>
   <div contenteditable="true" role="textbox" aria-label="Ask ChatGPT" id="composer"></div>
@@ -119,6 +123,7 @@
       const level = Math.max(0, Math.min(2, value));
       slider.setAttribute('aria-valuenow', String(level));
       $('reasoning').textContent = levels[level];
+      $('reasoning').dataset.selectedReasoningEffort = levels[level].toLowerCase();
     };
     if (has('higheffort')) setLevel(2);
     const closeMenu = () => { $('rmenu').hidden = true; $('reasoning').setAttribute('aria-expanded', 'false'); };
@@ -136,6 +141,13 @@
       else return;
       event.preventDefault();
     });
+    // latereasoning: the control is not mounted yet when the page loads (hydration).
+    if (has('latereasoning')) {
+      const node = $('reasoning');
+      const next = node.nextSibling;
+      node.remove();
+      setTimeout(() => $('form').insertBefore(node, next), 1500);
+    }
   }
 
   // pill: the image-mode pill lives INSIDE the composer as a non-editable span and is required
@@ -160,19 +172,21 @@
   // decoyfirst: a second, image-less file input comes first in the DOM (the flow must prefer
   // the one that accepts images).
   if (has('decoyfirst')) $('file').before($('decoy'));
-  $('decoy').addEventListener('change', () => { $('log').textContent = 'wrong-input'; });
+  for (const id of ['decoy', 'capture', 'videos']) {
+    $(id).addEventListener('change', () => { $('log').textContent = 'wrong-input'; });
+  }
   $('file').addEventListener('change', () => {
     $('log').textContent = 'attached:' + [...$('file').files].map((file) => file.name).join(',');
-    // Each attachment shows a preview with a spinner for ~1 s (upload).
+    // Real structure: no blob URLs and no testid; each attachment is a surface with a
+    // "Remove <name>" button, plus a spinner for ~1 s (upload) inside the attachments area.
     for (const file of $('file').files) {
       const holder = document.createElement('div');
-      holder.className = 'preview';
-      holder.setAttribute('data-testid', 'attachment-preview');
-      holder.dataset.name = file.name;
-      holder.innerHTML = '<img alt="preview"><button type="button" aria-label="Remove file">x</button><span role="progressbar" aria-label="Uploading"></span>';
-      holder.querySelector('img').src = URL.createObjectURL(file);
+      holder.className = 'composer-attachment-surface';
+      holder.setAttribute('role', 'button');
+      holder.setAttribute('aria-label', file.name);
+      holder.innerHTML = '<span class="composer-attachment-surface"><img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></span><svg class="animate-spin" width="12" height="12"></svg><button type="button" aria-label="Remove ' + file.name + '">x</button>';
       $('previews').appendChild(holder);
-      setTimeout(() => holder.querySelector('[role=progressbar]').remove(), 1000);
+      setTimeout(() => holder.querySelector('.animate-spin').remove(), 1000);
     }
   });
   // Pill preservation check: a real attachment never removes the pill; `pillloss` does it once.
@@ -255,10 +269,10 @@
       text: $('composer').innerText,
       effort: $('reasoning') ? $('reasoning').textContent : 'none',
       reasoningClicks,
-      previews: document.querySelectorAll('.preview').length,
-      spinners: document.querySelectorAll('[role=progressbar]').length,
+      previews: document.querySelectorAll('[data-composer-attachments] div.composer-attachment-surface').length,
+      spinners: document.querySelectorAll('[data-composer-attachments] .animate-spin, [data-composer-attachments] [role=progressbar]').length,
       files: [...$('file').files].map((file) => file.name),
-      decoyFiles: $('decoy').files.length,
+      decoyFiles: $('decoy').files.length + $('capture').files.length + $('videos').files.length,
       pill: Boolean($('composer').querySelector('.pill')) || Boolean($('pillslot').querySelector('.pill')),
       path: location.pathname,
     };

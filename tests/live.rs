@@ -58,6 +58,12 @@ fn long_prompt() -> String {
     prompt
 }
 
+/// No network: the prompt AC1 sends must really have ≥1500 chars (kept ≥1700 for margin).
+#[test]
+fn long_prompt_is_long_enough() {
+    assert!(long_prompt().chars().count() >= 1_700);
+}
+
 /// AC1, AC18: a long multiline prompt is sent and generates with effort High.
 #[test]
 #[serial]
