@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_stale_socket_file_is_not_a_live_display() {
+    async fn a_stale_socket_file_is_not_a_listening_display() {
         let dir = tempfile::tempdir().expect("tempdir");
         // A plain file, not a bound-then-dropped listener: a sibling test's fork can hold the
         // listener fd until exec, keeping it connectable (observed 1/20 full-suite runs).
