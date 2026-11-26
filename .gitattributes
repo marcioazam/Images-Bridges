@@ -1,0 +1,11 @@
+* text=auto eol=lf
+*.sh text eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+
+# Captured gate logs, DOM dumps and probes: collapsed in PR diffs (no -diff: gitleaks reads git log -p).
+docs/evidence/** linguist-generated=true
+Cargo.lock linguist-generated=true

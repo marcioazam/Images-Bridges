@@ -1,0 +1,90 @@
+# Operação
+
+## Instalação
+
+```bash
+scripts/install.sh
+```
+
+Compila em release com `--locked` (`CARGO_TARGET_DIR` padrão `~/.cache/azam-images-bridge/target`), instala o binário
+em `~/.local/share/azam-images-bridge/bin/` (0700) e habilita a unit `azam-images-bridge-xvfb.service` (Xvfb `:94`,
+endurecida com `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`).
+
+## Login
+
+```bash
+azam-images-bridge login
+```
+
+Rode no desktop, com o `DISPLAY` do usuário: abre o Chrome com o perfil dedicado. Entre no ChatGPT e feche a janela
+("sessão gravada no perfil dedicado"). O servidor usa o Xvfb `:94`, nunca o desktop. Repita quando aparecer
+`login_required`.
+
+## Registro no nycode
+
+Entrada `azam-images-bridge` em `~/.nycode/agent/mcp.json` (exemplo no [README](../README.md#instalação)) e a skill
+`~/.nycode/agent/skills/azam-images/SKILL.md` (quando usar, opções, diagnóstico). `timeout: 600` cobre o teto de 480 s
+da tool; o progresso a cada 10 s rearma o timeout do nycode.
+
+## Atualização
+
+1. Guarde o binário atual: `cp ~/.local/share/azam-images-bridge/bin/azam-images-bridge{,.prev}`.
+2. `git pull` na `main` e `scripts/install.sh`.
+3. Confira: `bridge_status` com `check_ui: true` (nenhum elemento `missing`) e `azam-images-bridge report`.
+
+## Rollback
+
+- **Versão anterior:** copie o binário guardado (`.prev`, ou `azam-images-bridge.v0.1.0` para a tag `v0.1.0`) sobre
+  `bin/azam-images-bridge`. Se a versão mudou a entrada do nycode, restaure o backup do `mcp.json`
+  (`~/.nycode/agent/mcp.json.bak-2026-11-25-sota` para a versão SOTA) e remova ou restaure
+  `~/.nycode/agent/skills/azam-images/`.
+- **Total:** remova a entrada do `mcp.json`; `systemctl --user disable --now azam-images-bridge-xvfb.service` e apague
+  a unit em `~/.config/systemd/user/`; apague `~/.local/share/azam-images-bridge/` (perfil logado e imagens) e
+  `~/.local/state/azam-images-bridge/` (logs e artefatos).
+
+## Diagnóstico
+
+1. `bridge_status` (sem efeitos): Xvfb ativo, perfil, lock, login conhecido, última chamada.
+2. `bridge_status` com `check_ui: true`: abre a home e diz a estratégia de cada elemento, sem clicar nem enviar.
+3. `azam-images-bridge report --since 24h` (ou `--json`): ok/erro, erros por tipo, p50/p95 por passo, estratégias.
+4. O erro devolvido cita `call_id` e, quando há, a pasta `artifacts/<call_id>/` com `screenshot.png`, DOM,
+   `elements.json` e console.
+
+### Por `error_kind`
+
+| `error_kind` | Causa provável | Ação |
+| --- | --- | --- |
+| `validation` | opção fora dos limites ou path fora de `$HOME`/`/tmp` | corrigir a chamada; nada foi aberto |
+| `busy` | outra geração segura o lock até o prazo | esperar; não repetir em loop |
+| `xvfb_unavailable` | o socket de `:94` não respondeu | `systemctl --user status azam-images-bridge-xvfb.service`; `restart` |
+| `chrome_start` | Chrome ausente, perfil travado por outro Chrome | conferir `AZAM_IMAGES_CHROME`; `pgrep -af chrome-profile` |
+| `login_required` | sessão expirada, Cloudflare ou captcha | `azam-images-bridge login` no desktop |
+| `element_not_found` | o chatgpt.com mudou um elemento | ver [Quando o chatgpt.com muda](#quando-o-chatgptcom-muda) |
+| `attach_failed` | previews das referências não ficaram prontos em 60 s | ver o screenshot; conferir os arquivos |
+| `send_disabled` | Send não habilitou em 5 s | screenshot: limite de uso, aviso, texto vazio |
+| `send_ignored` | Send visível e habilitado, clique e Enter ignorados | `map`; possível mudança no Send |
+| `composer_stuck` | texto ficou no composer e o Send sumiu | screenshot e `elements.json` |
+| `timeout` | a geração passou do `timeout_seconds` | aumentar o prazo (até 480) ou tentar mais tarde |
+| `no_image` | o ChatGPT respondeu com texto (recusa, limite de uso) | ler a resposta no `chat_url`; ajustar o prompt |
+| `download_invalid` | os bytes baixados não são PNG/JPEG/WebP | artefatos; reportar |
+| `cancelled` | o cliente cancelou ou o processo recebeu SIGTERM | nada; o lock foi solto |
+| `internal` | estado inesperado (pílula sumiu, conversa não abriu) | artefatos; abrir issue com `call_id` |
+
+## Quando o chatgpt.com muda
+
+1. `azam-images-bridge map --dump /tmp/azam-map --create-image` (não envia nada; usa o perfil e o Xvfb). Com o perfil
+   em uso, espere a geração atual terminar.
+2. Compare a saída com [chatgpt-element-map.md](chatgpt-element-map.md): qual elemento caiu para `aria`/`key` ou
+   ficou `missing`.
+3. Atualize o fixture `tests/fixtures/fake-chatgpt.html` para imitar a estrutura nova e escreva o teste que falha.
+4. Ajuste `src/chatgpt/selectors.rs` (o seletor novo primeiro, os antigos como fallback), veja o verde e atualize o
+   mapa de elementos.
+5. Gate, PR e `scripts/install.sh`. Uma geração real de confirmação só com decisão do dono
+   ([ADR-0009](decisions/0009-risco-tos-aceito-uso-sob-demanda.md)).
+
+## Dados e privacidade
+
+O perfil guarda os cookies da conta; `out/` guarda as imagens; os artefatos guardam o DOM da conversa. Tudo é privado
+do usuário (0700/0600), com retenção de 50 pastas de artefatos e 14 arquivos de log diário. `calls.jsonl` cresce sem
+rotação: apague linhas antigas quando quiser (o `report` ignora linhas inválidas). Antes de anexar evidência a uma
+issue ou a `docs/evidence/`, remova prompt, IDs de conversa e qualquer token.

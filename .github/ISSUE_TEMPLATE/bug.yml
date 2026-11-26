@@ -1,0 +1,60 @@
+name: Bug report
+description: Algo não funciona como esperado.
+labels: ["type: bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Vulnerabilidades não entram aqui: siga SECURITY.md.
+        Remova prompt, URL da conversa, cookies, tokens e dados pessoais de logs e artefatos.
+  - type: textarea
+    id: actual
+    attributes:
+      label: O que aconteceu
+      description: Texto exato do erro, `error_kind` e `call_id`.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: O que era esperado
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Como reproduzir
+      description: A menor sequência que reproduz (parâmetros da tool, sem o prompt real se for sensível).
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área
+      options:
+        - Fluxo de geração (envio, espera, download)
+        - Seletores / mudança no chatgpt.com
+        - Opções (referências, conversa, output_dir)
+        - bridge_status, map ou report
+        - Xvfb, Chrome ou instalação
+        - Observabilidade
+        - CI ou harness
+        - Outra
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnóstico
+      description: Saída de `azam-images-bridge report --since 24h` e de `bridge_status` (com `check_ui` se for seletor).
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Versão ou commit
+      description: "`bridge_status` mostra a versão; ou o SHA da main instalada."
+    validations:
+      required: true

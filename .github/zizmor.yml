@@ -1,0 +1,6 @@
+# zizmor policy; the gate runs `zizmor --offline --min-severity medium` (scripts/gate.sh security).
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        "*": hash-pin

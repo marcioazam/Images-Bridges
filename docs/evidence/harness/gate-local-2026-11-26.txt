@@ -1,0 +1,670 @@
+== fmt
+== clippy (all features)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.13s
+== clippy (no default features)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.60s
+== structure
+structure ok
+== systemd unit
+/home/marcio/.config/systemd/user/xvfb-automation.service:3: Invalid URL, ignoring: (automation-account:
+/home/marcio/.config/systemd/user/xvfb-automation.service:3: Invalid URL, ignoring: cursor-login/cursor-signup
+/home/marcio/.config/systemd/user/xvfb-automation.service:3: Invalid URL, ignoring: xdotool
+/home/marcio/.config/systemd/user/xvfb-automation.service:3: Invalid URL, ignoring: Turnstile
+/home/marcio/.config/systemd/user/xvfb-automation.service:3: Invalid URL, ignoring: clicks)
+/usr/lib/systemd/user/spice-vdagent.service:23: Unknown key 'StandardError' in section [Install], ignoring.
+== tests without Chrome (no default features)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.05s
+     Running unittests src/main.rs (target/debug/build/azam-images-bridge/4b9ac7e6557bf57d/out/azam_images_bridge-4b9ac7e6557bf57d)
+test result: ok. 119 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
+     Running tests/contract/main.rs (target/debug/build/azam-images-bridge/116d7aff3ea1d198/out/contract-116d7aff3ea1d198)
+test artifacts::ignored_send_leaves_artifacts_and_an_error_line ... ignored, requer Chrome + Xvfb (DISPLAY)
+test artifacts::validation_errors_have_no_artifacts ... ignored, requer Chrome + Xvfb (DISPLAY)
+test basic::concurrent_calls_on_one_home_do_not_overlap ... ignored, requer Chrome + Xvfb (DISPLAY)
+test basic::doubled_text_is_retyped ... ignored, requer Chrome + Xvfb (DISPLAY)
+test basic::logged_out_reports_login_required ... ignored, requer Chrome + Xvfb (DISPLAY)
+test basic::missing_plus_button_names_the_selector ... ignored, requer Chrome + Xvfb (DISPLAY)
+test basic::never_finishing_generation_times_out ... ignored, requer Chrome + Xvfb (DISPLAY)
+test basic::non_image_bytes_are_rejected_without_writing ... ignored, requer Chrome + Xvfb (DISPLAY)
+test basic::ok_saves_png_and_returns_path_chat_and_image_block ... ignored, requer Chrome + Xvfb (DISPLAY)
+test basic::old_draft_is_cleared_before_typing ... ignored, requer Chrome + Xvfb (DISPLAY)
+test basic::refusal_returns_the_assistant_text ... ignored, requer Chrome + Xvfb (DISPLAY)
+test basic::slow_generation_emits_progress ... ignored, requer Chrome + Xvfb (DISPLAY)
+test basic::unaccepted_message_is_an_error ... ignored, requer Chrome + Xvfb (DISPLAY)
+test cancel::client_cancel_closes_chrome_frees_the_lock_and_logs_cancelled ... ignored, requer Chrome + Xvfb (DISPLAY)
+test cancel::sigterm_exits_cleanly_without_an_orphan_chrome ... ignored, requer Chrome + Xvfb (DISPLAY)
+test options::a_conversation_downloads_only_the_new_image ... ignored, requer Chrome + Xvfb (DISPLAY)
+test options::a_late_effort_control_is_waited_for ... ignored, requer Chrome + Xvfb (DISPLAY)
+test options::a_slow_conversation_waits_for_hydration_and_plus ... ignored, requer Chrome + Xvfb (DISPLAY)
+test options::an_effort_already_high_is_confirmed_without_clicks ... ignored, requer Chrome + Xvfb (DISPLAY)
+test options::aspect_ratio_and_transparency_are_appended_to_the_text ... ignored, requer Chrome + Xvfb (DISPLAY)
+test options::one_reference_attaches_and_generates ... ignored, requer Chrome + Xvfb (DISPLAY)
+test options::output_dir_and_filename_copy_without_overwriting ... ignored, requer Chrome + Xvfb (DISPLAY)
+test options::reasoning_goes_to_high_before_the_send ... ignored, requer Chrome + Xvfb (DISPLAY)
+test options::the_pill_is_restored_when_the_attachment_removes_it ... ignored, requer Chrome + Xvfb (DISPLAY)
+test options::two_references_use_the_input_that_accepts_images ... ignored, requer Chrome + Xvfb (DISPLAY)
+test options::without_the_effort_control_the_image_still_generates ... ignored, requer Chrome + Xvfb (DISPLAY)
+test send::ignored_click_falls_back_to_enter ... ignored, requer Chrome + Xvfb (DISPLAY)
+test send::late_composer_clear_is_confirmed_by_url_and_stop_without_resending ... ignored, requer Chrome + Xvfb (DISPLAY)
+test send::long_prompt_with_pill_and_a_moving_send_generates_an_image ... ignored, requer Chrome + Xvfb (DISPLAY)
+test send::pill_inside_the_composer_survives_typing ... ignored, requer Chrome + Xvfb (DISPLAY)
+test send::restored_draft_is_cleared_before_the_pill_and_the_pill_survives ... ignored, requer Chrome + Xvfb (DISPLAY)
+test send::restored_draft_with_pill_and_a_moving_send_generates_an_image ... ignored, requer Chrome + Xvfb (DISPLAY)
+test send::send_that_never_enables_is_classified_send_disabled ... ignored, requer Chrome + Xvfb (DISPLAY)
+test status::a_failed_generation_adds_ids_to_structured_content ... ignored, requer Chrome + Xvfb (DISPLAY)
+test status::generate_image_returns_structured_content_with_dimensions_and_effort ... ignored, requer Chrome + Xvfb (DISPLAY)
+test status::status_check_ui_maps_the_fixture_home_and_releases_the_lock ... ignored, requer Chrome + Xvfb (DISPLAY)
+test result: ok. 8 passed; 0 failed; 36 ignored; 0 measured; 0 filtered out; finished in 0.10s
+     Running tests/environment.rs (target/debug/build/azam-images-bridge/f1ba52b6ab7c74f1/out/environment-f1ba52b6ab7c74f1)
+test the_inherited_display_is_ignored ... ignored, requer Chrome + Xvfb (DISPLAY)
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.47s
+     Running tests/live.rs (target/debug/build/azam-images-bridge/00430c983f2ef350/out/live-00430c983f2ef350)
+test live_long_prompt_generates_with_high_effort ... ignored, chatgpt.com real, perfil real e Xvfb :94
+test live_reference_then_continuation ... ignored, chatgpt.com real, perfil real e Xvfb :94
+test live_wide_transparent_image ... ignored, chatgpt.com real, perfil real e Xvfb :94
+test result: ok. 1 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/map_cli.rs (target/debug/build/azam-images-bridge/dadbb32b13b86ad2/out/map_cli-dadbb32b13b86ad2)
+test generation_without_css_selectors_finds_plus_and_send_by_aria ... ignored, requer Chrome + Xvfb (DISPLAY)
+test map_create_image_and_attach_never_send_a_prompt ... ignored, requer Chrome + Xvfb (DISPLAY)
+test map_falls_back_to_the_accessibility_tree_without_css ... ignored, requer Chrome + Xvfb (DISPLAY)
+test map_reports_every_element_with_its_strategy ... ignored, requer Chrome + Xvfb (DISPLAY)
+test probe_dumps_state_candidates_and_menu ... ignored, requer Chrome + Xvfb (DISPLAY)
+test probe_reports_logged_out_state_without_menu ... ignored, requer Chrome + Xvfb (DISPLAY)
+usage: azam-images-bridge probe --dump <dir> [--click-plus]
+test result: ok. 1 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/otel.rs (target/debug/build/azam-images-bridge/9ed04c9d75d76d47/out/otel-9ed04c9d75d76d47)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/report_cli.rs (target/debug/build/azam-images-bridge/0eae8b4f93257cd3/out/report_cli-0eae8b4f93257cd3)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+Xvfb :94 already running
+== all tests with Chrome fixture under coverage (live_ skipped: real generations never run here)
+info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by passing --no-cfg-coverage
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.74s
+     Running unittests src/main.rs (target/llvm-cov-target/debug/build/azam-images-bridge/c3c55f5f2566cdf3/out/azam_images_bridge-c3c55f5f2566cdf3)
+test result: ok. 120 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.87s
+     Running tests/contract/main.rs (target/llvm-cov-target/debug/build/azam-images-bridge/e4587880c90d3097/out/contract-e4587880c90d3097)
+test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 336.95s
+     Running tests/environment.rs (target/llvm-cov-target/debug/build/azam-images-bridge/2b6eaa8bf5c9f9e3/out/environment-2b6eaa8bf5c9f9e3)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.45s
+     Running tests/live.rs (target/llvm-cov-target/debug/build/azam-images-bridge/a32837d341e3e36c/out/live-a32837d341e3e36c)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+     Running tests/map_cli.rs (target/llvm-cov-target/debug/build/azam-images-bridge/4307b251a688da06/out/map_cli-4307b251a688da06)
+test probe_dumps_state_candidates_and_menu ... 2026-11-26T19:16:25.811540Z  INFO azam_images_bridge::telemetry::trace: step step="xvfb" duration_ms=0 outcome="ok"
+2026-11-26T19:16:26.146329Z  INFO azam_images_bridge::telemetry::trace: step step="chrome_start" duration_ms=334 outcome="ok"
+2026-11-26T19:16:26.146686Z  INFO step{step="page_load"}: azam_images_bridge::browser: connected to the browser page
+2026-11-26T19:16:26.400747Z  INFO azam_images_bridge::telemetry::trace: step step="page_load" duration_ms=254 outcome="ok"
+ok
+test probe_reports_logged_out_state_without_menu ... 2026-11-26T19:16:32.517859Z  INFO azam_images_bridge::telemetry::trace: step step="xvfb" duration_ms=0 outcome="ok"
+2026-11-26T19:16:32.860117Z  INFO azam_images_bridge::telemetry::trace: step step="chrome_start" duration_ms=342 outcome="ok"
+2026-11-26T19:16:32.860302Z  INFO step{step="page_load"}: azam_images_bridge::browser: connected to the browser page
+2026-11-26T19:16:33.105832Z  INFO azam_images_bridge::telemetry::trace: step step="page_load" duration_ms=245 outcome="ok"
+ok
+test probe_without_dump_dir_is_a_usage_error ... usage: azam-images-bridge probe --dump <dir> [--click-plus]
+ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.60s
+     Running tests/otel.rs (target/llvm-cov-target/debug/build/azam-images-bridge/765332765d506785/out/otel-765332765d506785)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.41s
+     Running tests/report_cli.rs (target/llvm-cov-target/debug/build/azam-images-bridge/22dcaa7eb01af051/out/report_cli-22dcaa7eb01af051)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+== line coverage >= 80% per src/ file
+src/browser/ax.rs                  167/193    86.53%
+src/browser/cdp.rs                 181/213    84.98%
+src/browser/mod.rs                 127/146    86.99%
+src/browser/process.rs             347/425    81.65%
+src/browser/xvfb.rs                169/194    87.11%
+src/chatgpt/compose.rs             403/451    89.36%
+src/chatgpt/download.rs            341/393    86.77%
+src/chatgpt/flow.rs                309/348    88.79%
+src/chatgpt/locate.rs              170/200    85.00%
+src/chatgpt/options.rs             465/488    95.29%
+src/chatgpt/selectors.rs           420/427    98.36%
+src/config.rs                      162/163    99.39%
+src/main.rs                        129/135    95.56%
+src/map.rs                         187/201    93.03%
+src/mcp.rs                         502/520    96.54%
+src/status.rs                      125/125   100.00%
+src/telemetry/artifacts.rs         161/174    92.53%
+src/telemetry/calls.rs             105/107    98.13%
+src/telemetry/error.rs             133/140    95.00%
+src/telemetry/mod.rs               103/116    88.79%
+src/telemetry/otel.rs               18/20     90.00%
+src/telemetry/report.rs            305/306    99.67%
+src/telemetry/trace.rs             243/251    96.81%
+== secrets (gitleaks, full history)
+[90m4:17PM[0m [32mINF[0m [1m2 commits scanned.[0m
+[90m4:17PM[0m [32mINF[0m [1mscanned ~1104139 bytes (1.10 MB) in 228ms[0m
+[90m4:17PM[0m [32mINF[0m [1mno leaks found[0m
+== dependencies (cargo deny)
+warning[duplicate]: found 2 duplicate entries for crate 'base64'
+  ┌─ /home/marcio/source/azam-images-bridge/Cargo.lock:7:1
+  │  
+7 │ ╭ base64 0.22.1 registry+https://github.com/rust-lang/crates.io-index
+8 │ │ base64 0.23.1 registry+https://github.com/rust-lang/crates.io-index
+  │ ╰───────────────────────────────────────────────────────────────────┘ lock entries
+  │  
+  ├ base64 v0.22.1
+    └── azam-images-bridge v0.1.0
+  ├ base64 v0.23.1
+    ├── hyper-util v0.1.21
+    │   ├── hyper-rustls v0.27.10
+    │   │   └── reqwest v0.13.5
+    │   │       ├── azam-images-bridge v0.1.0
+    │   │       ├── opentelemetry-http v0.33.1
+    │   │       │   └── opentelemetry-otlp v0.33.1
+    │   │       │       └── azam-images-bridge v0.1.0 (*)
+    │   │       └── opentelemetry-otlp v0.33.1 (*)
+    │   └── reqwest v0.13.5 (*)
+    ├── reqwest v0.13.5 (*)
+    └── rmcp v3.11.0
+        └── azam-images-bridge v0.1.0 (*)
+warning[duplicate]: found 2 duplicate entries for crate 'block-buffer'
+   ┌─ /home/marcio/source/azam-images-bridge/Cargo.lock:10:1
+   │  
+10 │ ╭ block-buffer 0.10.4 registry+https://github.com/rust-lang/crates.io-index
+11 │ │ block-buffer 0.12.1 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ block-buffer v0.10.4
+     └── digest v0.10.7
+         └── sha1 v0.10.7
+             └── tungstenite v0.26.2
+                 └── tokio-tungstenite v0.26.2
+                     └── azam-images-bridge v0.1.0
+   ├ block-buffer v0.12.1
+     └── digest v0.11.3
+         └── sha2 v0.11.1
+             ├── azam-images-bridge v0.1.0
+             └── rmcp v3.11.0
+                 └── azam-images-bridge v0.1.0 (*)
+warning[duplicate]: found 2 duplicate entries for crate 'cpufeatures'
+   ┌─ /home/marcio/source/azam-images-bridge/Cargo.lock:22:1
+   │  
+22 │ ╭ cpufeatures 0.2.17 registry+https://github.com/rust-lang/crates.io-index
+23 │ │ cpufeatures 0.3.1 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ cpufeatures v0.2.17
+     └── sha1 v0.10.7
+         └── tungstenite v0.26.2
+             └── tokio-tungstenite v0.26.2
+                 └── azam-images-bridge v0.1.0
+   ├ cpufeatures v0.3.1
+     └── sha2 v0.11.1
+         ├── azam-images-bridge v0.1.0
+         └── rmcp v3.11.0
+             └── azam-images-bridge v0.1.0 (*)
+warning[duplicate]: found 2 duplicate entries for crate 'crypto-common'
+   ┌─ /home/marcio/source/azam-images-bridge/Cargo.lock:26:1
+   │  
+26 │ ╭ crypto-common 0.1.7 registry+https://github.com/rust-lang/crates.io-index
+27 │ │ crypto-common 0.2.2 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ crypto-common v0.1.7
+     └── digest v0.10.7
+         └── sha1 v0.10.7
+             └── tungstenite v0.26.2
+                 └── tokio-tungstenite v0.26.2
+                     └── azam-images-bridge v0.1.0
+   ├ crypto-common v0.2.2
+     └── digest v0.11.3
+         └── sha2 v0.11.1
+             ├── azam-images-bridge v0.1.0
+             └── rmcp v3.11.0
+                 └── azam-images-bridge v0.1.0 (*)
+warning[duplicate]: found 2 duplicate entries for crate 'digest'
+   ┌─ /home/marcio/source/azam-images-bridge/Cargo.lock:33:1
+   │  
+33 │ ╭ digest 0.10.7 registry+https://github.com/rust-lang/crates.io-index
+34 │ │ digest 0.11.3 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰───────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ digest v0.10.7
+     └── sha1 v0.10.7
+         └── tungstenite v0.26.2
+             └── tokio-tungstenite v0.26.2
+                 └── azam-images-bridge v0.1.0
+   ├ digest v0.11.3
+     └── sha2 v0.11.1
+         ├── azam-images-bridge v0.1.0
+         └── rmcp v3.11.0
+             └── azam-images-bridge v0.1.0 (*)
+warning[duplicate]: found 3 duplicate entries for crate 'getrandom'
+   ┌─ /home/marcio/source/azam-images-bridge/Cargo.lock:53:1
+   │  
+53 │ ╭ getrandom 0.2.17 registry+https://github.com/rust-lang/crates.io-index
+54 │ │ getrandom 0.3.4 registry+https://github.com/rust-lang/crates.io-index
+55 │ │ getrandom 0.4.3 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰─────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ getrandom v0.2.17
+     └── ring v0.17.14
+         ├── rustls v0.23.46
+         │   ├── azam-images-bridge v0.1.0
+         │   ├── hyper-rustls v0.27.10
+         │   │   └── reqwest v0.13.5
+         │   │       ├── azam-images-bridge v0.1.0 (*)
+         │   │       ├── opentelemetry-http v0.33.1
+         │   │       │   └── opentelemetry-otlp v0.33.1
+         │   │       │       └── azam-images-bridge v0.1.0 (*)
+         │   │       └── opentelemetry-otlp v0.33.1 (*)
+         │   ├── reqwest v0.13.5 (*)
+         │   ├── rustls-platform-verifier v0.7.1
+         │   │   └── reqwest v0.13.5 (*)
+         │   ├── tokio-rustls v0.26.6
+         │   │   ├── hyper-rustls v0.27.10 (*)
+         │   │   ├── reqwest v0.13.5 (*)
+         │   │   └── tokio-tungstenite v0.26.2
+         │   │       └── azam-images-bridge v0.1.0 (*)
+         │   ├── tokio-tungstenite v0.26.2 (*)
+         │   └── tungstenite v0.26.2
+         │       └── tokio-tungstenite v0.26.2 (*)
+         └── rustls-webpki v0.103.17
+             ├── rustls v0.23.46 (*)
+             └── rustls-platform-verifier v0.7.1 (*)
+   ├ getrandom v0.3.4
+     └── rand_core v0.9.5
+         ├── rand v0.9.5
+         │   ├── opentelemetry_sdk v0.33.1
+         │   │   ├── azam-images-bridge v0.1.0
+         │   │   ├── opentelemetry-otlp v0.33.1
+         │   │   │   └── azam-images-bridge v0.1.0 (*)
+         │   │   └── opentelemetry-proto v0.33.1
+         │   │       ├── (dev) azam-images-bridge v0.1.0 (*)
+         │   │       └── opentelemetry-otlp v0.33.1 (*)
+         │   └── tungstenite v0.26.2
+         │       └── tokio-tungstenite v0.26.2
+         │           └── azam-images-bridge v0.1.0 (*)
+         └── rand_chacha v0.9.0
+             └── rand v0.9.5 (*)
+   ├ getrandom v0.4.3
+     ├── tempfile v3.27.0
+     │   └── (dev) azam-images-bridge v0.1.0
+     └── uuid v1.29.3
+         ├── azam-images-bridge v0.1.0 (*)
+         └── rmcp v3.11.0
+             └── azam-images-bridge v0.1.0 (*)
+warning[duplicate]: found 2 duplicate entries for crate 'r-efi'
+    ┌─ /home/marcio/source/azam-images-bridge/Cargo.lock:124:1
+    │  
+124 │ ╭ r-efi 5.3.0 registry+https://github.com/rust-lang/crates.io-index
+125 │ │ r-efi 6.0.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ r-efi v5.3.0
+      └── getrandom v0.3.4
+          └── rand_core v0.9.5
+              ├── rand v0.9.5
+              │   ├── opentelemetry_sdk v0.33.1
+              │   │   ├── azam-images-bridge v0.1.0
+              │   │   ├── opentelemetry-otlp v0.33.1
+              │   │   │   └── azam-images-bridge v0.1.0 (*)
+              │   │   └── opentelemetry-proto v0.33.1
+              │   │       ├── (dev) azam-images-bridge v0.1.0 (*)
+              │   │       └── opentelemetry-otlp v0.33.1 (*)
+              │   └── tungstenite v0.26.2
+              │       └── tokio-tungstenite v0.26.2
+              │           └── azam-images-bridge v0.1.0 (*)
+              └── rand_chacha v0.9.0
+                  └── rand v0.9.5 (*)
+    ├ r-efi v6.0.0
+      └── getrandom v0.4.3
+          ├── tempfile v3.27.0
+          │   └── (dev) azam-images-bridge v0.1.0
+          └── uuid v1.29.3
+              ├── azam-images-bridge v0.1.0 (*)
+              └── rmcp v3.11.0
+                  └── azam-images-bridge v0.1.0 (*)
+warning[duplicate]: found 2 duplicate entries for crate 'syn'
+    ┌─ /home/marcio/source/azam-images-bridge/Cargo.lock:176:1
+    │  
+176 │ ╭ syn 2.0.119 registry+https://github.com/rust-lang/crates.io-index
+177 │ │ syn 3.0.10 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ syn v2.0.119
+      ├── jni-macros v0.22.4
+      │   └── jni v0.22.4
+      │       └── rustls-platform-verifier v0.7.1
+      │           └── reqwest v0.13.5
+      │               ├── azam-images-bridge v0.1.0
+      │               ├── opentelemetry-http v0.33.1
+      │               │   └── opentelemetry-otlp v0.33.1
+      │               │       └── azam-images-bridge v0.1.0 (*)
+      │               └── opentelemetry-otlp v0.33.1 (*)
+      ├── jni-sys-macros v0.4.1
+      │   └── jni-sys v0.4.1
+      │       └── jni v0.22.4 (*)
+      ├── prost-derive v0.14.6
+      │   └── prost v0.14.6
+      │       ├── (dev) azam-images-bridge v0.1.0 (*)
+      │       ├── opentelemetry-otlp v0.33.1 (*)
+      │       └── opentelemetry-proto v0.33.1
+      │           ├── (dev) azam-images-bridge v0.1.0 (*)
+      │           └── opentelemetry-otlp v0.33.1 (*)
+      ├── serial_test_derive v3.5.0
+      │   └── serial_test v3.5.0
+      │       └── (dev) azam-images-bridge v0.1.0 (*)
+      ├── tracing-attributes v0.1.31
+      │   └── tracing v0.1.44
+      │       ├── azam-images-bridge v0.1.0 (*)
+      │       ├── hyper-util v0.1.21
+      │       │   ├── hyper-rustls v0.27.10
+      │       │   │   └── reqwest v0.13.5 (*)
+      │       │   └── reqwest v0.13.5 (*)
+      │       ├── opentelemetry v0.33.1
+      │       │   ├── azam-images-bridge v0.1.0 (*)
+      │       │   ├── opentelemetry-http v0.33.1 (*)
+      │       │   ├── opentelemetry-otlp v0.33.1 (*)
+      │       │   ├── opentelemetry-proto v0.33.1 (*)
+      │       │   ├── opentelemetry_sdk v0.33.1
+      │       │   │   ├── azam-images-bridge v0.1.0 (*)
+      │       │   │   ├── opentelemetry-otlp v0.33.1 (*)
+      │       │   │   └── opentelemetry-proto v0.33.1 (*)
+      │       │   └── tracing-opentelemetry v0.34.0
+      │       │       └── azam-images-bridge v0.1.0 (*)
+      │       ├── rmcp v3.11.0
+      │       │   └── azam-images-bridge v0.1.0 (*)
+      │       ├── tracing-opentelemetry v0.34.0 (*)
+      │       └── tracing-subscriber v0.3.23
+      │           ├── azam-images-bridge v0.1.0 (*)
+      │           ├── tracing-appender v0.2.5
+      │           │   └── azam-images-bridge v0.1.0 (*)
+      │           └── tracing-opentelemetry v0.34.0 (*)
+      ├── windows-implement v0.60.2
+      │   └── windows-core v0.62.2
+      │       └── iana-time-zone v0.1.65
+      │           └── chrono v0.4.45
+      │               ├── rmcp v3.11.0 (*)
+      │               └── schemars v1.2.3
+      │                   ├── azam-images-bridge v0.1.0 (*)
+      │                   └── rmcp v3.11.0 (*)
+      └── windows-interface v0.59.3
+          └── windows-core v0.62.2 (*)
+    ├ syn v3.0.10
+      ├── async-trait v0.1.92
+      │   └── opentelemetry-http v0.33.1
+      │       └── opentelemetry-otlp v0.33.1
+      │           └── azam-images-bridge v0.1.0
+      ├── darling_core v0.24.1
+      │   ├── darling v0.24.1
+      │   │   └── rmcp-macros v3.11.0
+      │   │       └── rmcp v3.11.0
+      │   │           └── azam-images-bridge v0.1.0 (*)
+      │   └── darling_macro v0.24.1
+      │       └── darling v0.24.1 (*)
+      ├── darling_macro v0.24.1 (*)
+      ├── displaydoc v0.2.7
+      │   ├── icu_collections v2.4.0
+      │   │   ├── icu_normalizer v2.4.0
+      │   │   │   └── idna_adapter v1.2.2
+      │   │   │       └── idna v1.1.0
+      │   │   │           └── url v2.5.9
+      │   │   │               ├── reqwest v0.13.5
+      │   │   │               │   ├── azam-images-bridge v0.1.0 (*)
+      │   │   │               │   ├── opentelemetry-http v0.33.1 (*)
+      │   │   │               │   └── opentelemetry-otlp v0.33.1 (*)
+      │   │   │               └── tower-http v0.6.11
+      │   │   │                   └── reqwest v0.13.5 (*)
+      │   │   └── icu_properties v2.4.0
+      │   │       └── idna_adapter v1.2.2 (*)
+      │   ├── icu_locale_core v2.4.0
+      │   │   ├── icu_properties v2.4.0 (*)
+      │   │   └── icu_provider v2.4.0
+      │   │       ├── icu_normalizer v2.4.0 (*)
+      │   │       └── icu_properties v2.4.0 (*)
+      │   ├── icu_properties v2.4.0 (*)
+      │   ├── icu_provider v2.4.0 (*)
+      │   ├── tinystr v0.8.5
+      │   │   └── icu_locale_core v2.4.0 (*)
+      │   └── zerotrie v0.2.5
+      │       ├── icu_properties v2.4.0 (*)
+      │       └── icu_provider v2.4.0 (*)
+      ├── futures-macro v0.3.34
+      │   └── futures-util v0.3.34
+      │       ├── azam-images-bridge v0.1.0 (*)
+      │       ├── futures v0.3.34
+      │       │   └── rmcp v3.11.0 (*)
+      │       ├── futures-executor v0.3.34
+      │       │   ├── futures v0.3.34 (*)
+      │       │   ├── opentelemetry_sdk v0.33.1
+      │       │   │   ├── azam-images-bridge v0.1.0 (*)
+      │       │   │   ├── opentelemetry-otlp v0.33.1 (*)
+      │       │   │   └── opentelemetry-proto v0.33.1
+      │       │   │       ├── (dev) azam-images-bridge v0.1.0 (*)
+      │       │   │       └── opentelemetry-otlp v0.33.1 (*)
+      │       │   └── serial_test v3.5.0
+      │       │       └── (dev) azam-images-bridge v0.1.0 (*)
+      │       ├── hyper-util v0.1.21
+      │       │   ├── hyper-rustls v0.27.10
+      │       │   │   └── reqwest v0.13.5 (*)
+      │       │   └── reqwest v0.13.5 (*)
+      │       ├── js-sys v0.3.107
+      │       │   ├── iana-time-zone v0.1.65
+      │       │   │   └── chrono v0.4.45
+      │       │   │       ├── rmcp v3.11.0 (*)
+      │       │   │       └── schemars v1.2.3
+      │       │   │           ├── azam-images-bridge v0.1.0 (*)
+      │       │   │           └── rmcp v3.11.0 (*)
+      │       │   ├── opentelemetry v0.33.1
+      │       │   │   ├── azam-images-bridge v0.1.0 (*)
+      │       │   │   ├── opentelemetry-http v0.33.1 (*)
+      │       │   │   ├── opentelemetry-otlp v0.33.1 (*)
+      │       │   │   ├── opentelemetry-proto v0.33.1 (*)
+      │       │   │   ├── opentelemetry_sdk v0.33.1 (*)
+      │       │   │   └── tracing-opentelemetry v0.34.0
+      │       │   │       └── azam-images-bridge v0.1.0 (*)
+      │       │   ├── reqwest v0.13.5 (*)
+      │       │   ├── tracing-opentelemetry v0.34.0 (*)
+      │       │   ├── wasm-bindgen-futures v0.4.80
+      │       │   │   └── reqwest v0.13.5 (*)
+      │       │   ├── web-sys v0.3.107
+      │       │   │   └── reqwest v0.13.5 (*)
+      │       │   └── web-time v1.1.0
+      │       │       └── tracing-opentelemetry v0.34.0 (*)
+      │       ├── opentelemetry_sdk v0.33.1 (*)
+      │       ├── serial_test v3.5.0 (*)
+      │       ├── tokio-tungstenite v0.26.2
+      │       │   └── azam-images-bridge v0.1.0 (*)
+      │       ├── tower v0.5.3
+      │       │   ├── reqwest v0.13.5 (*)
+      │       │   └── tower-http v0.6.11 (*)
+      │       └── tower-http v0.6.11 (*)
+      ├── ref-cast-impl v1.0.27
+      │   └── ref-cast v1.0.27
+      │       └── schemars v1.2.3 (*)
+      ├── rmcp-macros v3.11.0 (*)
+      ├── schemars_derive v1.2.3
+      │   └── schemars v1.2.3 (*)
+      ├── serde_derive v1.0.229
+      │   └── serde v1.0.229
+      │       ├── azam-images-bridge v0.1.0 (*)
+      │       ├── chrono v0.4.45 (*)
+      │       ├── rmcp v3.11.0 (*)
+      │       ├── schemars v1.2.3 (*)
+      │       ├── tracing-serde v0.2.0
+      │       │   └── tracing-subscriber v0.3.23
+      │       │       ├── azam-images-bridge v0.1.0 (*)
+      │       │       ├── tracing-appender v0.2.5
+      │       │       │   └── azam-images-bridge v0.1.0 (*)
+      │       │       └── tracing-opentelemetry v0.34.0 (*)
+      │       └── tracing-subscriber v0.3.23 (*)
+      ├── serde_derive_internals v0.30.0
+      │   └── schemars_derive v1.2.3 (*)
+      ├── synstructure v0.14.0
+      │   ├── yoke-derive v0.8.4
+      │   │   └── yoke v0.8.4
+      │   │       ├── icu_collections v2.4.0 (*)
+      │   │       ├── icu_provider v2.4.0 (*)
+      │   │       ├── zerotrie v0.2.5 (*)
+      │   │       └── zerovec v0.11.9
+      │   │           ├── icu_collections v2.4.0 (*)
+      │   │           ├── icu_locale_core v2.4.0 (*)
+      │   │           ├── icu_normalizer v2.4.0 (*)
+      │   │           ├── icu_properties v2.4.0 (*)
+      │   │           ├── icu_provider v2.4.0 (*)
+      │   │           ├── potential_utf v0.1.6
+      │   │           │   └── icu_collections v2.4.0 (*)
+      │   │           └── tinystr v0.8.5 (*)
+      │   └── zerofrom-derive v0.1.8
+      │       └── zerofrom v0.1.8
+      │           ├── icu_collections v2.4.0 (*)
+      │           ├── icu_provider v2.4.0 (*)
+      │           ├── yoke v0.8.4 (*)
+      │           ├── zerotrie v0.2.5 (*)
+      │           └── zerovec v0.11.9 (*)
+      ├── thiserror-impl v2.0.21
+      │   └── thiserror v2.0.21
+      │       ├── jni v0.22.4
+      │       │   └── rustls-platform-verifier v0.7.1
+      │       │       └── reqwest v0.13.5 (*)
+      │       ├── opentelemetry v0.33.1 (*)
+      │       ├── opentelemetry-otlp v0.33.1 (*)
+      │       ├── opentelemetry_sdk v0.33.1 (*)
+      │       ├── rmcp v3.11.0 (*)
+      │       ├── tracing-appender v0.2.5 (*)
+      │       └── tungstenite v0.26.2
+      │           └── tokio-tungstenite v0.26.2 (*)
+      ├── tokio-macros v2.7.2
+      │   └── tokio v1.54.1
+      │       ├── azam-images-bridge v0.1.0 (*)
+      │       ├── hyper v1.13.0
+      │       │   ├── hyper-rustls v0.27.10 (*)
+      │       │   ├── hyper-util v0.1.21 (*)
+      │       │   └── reqwest v0.13.5 (*)
+      │       ├── hyper-rustls v0.27.10 (*)
+      │       ├── hyper-util v0.1.21 (*)
+      │       ├── opentelemetry-otlp v0.33.1 (*)
+      │       ├── opentelemetry_sdk v0.33.1 (*)
+      │       ├── reqwest v0.13.5 (*)
+      │       ├── rmcp v3.11.0 (*)
+      │       ├── tokio-rustls v0.26.6
+      │       │   ├── hyper-rustls v0.27.10 (*)
+      │       │   ├── reqwest v0.13.5 (*)
+      │       │   └── tokio-tungstenite v0.26.2 (*)
+      │       ├── tokio-stream v0.1.19
+      │       │   └── opentelemetry_sdk v0.33.1 (*)
+      │       ├── tokio-tungstenite v0.26.2 (*)
+      │       ├── tokio-util v0.7.20
+      │       │   └── rmcp v3.11.0 (*)
+      │       ├── tower v0.5.3 (*)
+      │       └── wasm-bindgen-futures v0.4.80 (*)
+      ├── wasm-bindgen-macro-support v0.2.130
+      │   └── wasm-bindgen-macro v0.2.130
+      │       └── wasm-bindgen v0.2.130
+      │           ├── iana-time-zone v0.1.65 (*)
+      │           ├── js-sys v0.3.107 (*)
+      │           ├── reqwest v0.13.5 (*)
+      │           ├── wasm-bindgen-futures v0.4.80 (*)
+      │           ├── web-sys v0.3.107 (*)
+      │           └── web-time v1.1.0 (*)
+      ├── yoke-derive v0.8.4 (*)
+      ├── zerofrom-derive v0.1.8 (*)
+      └── zerovec-derive v0.11.7
+          └── zerovec v0.11.9 (*)
+warning[duplicate]: found 2 duplicate entries for crate 'windows-sys'
+    ┌─ /home/marcio/source/azam-images-bridge/Cargo.lock:240:1
+    │  
+240 │ ╭ windows-sys 0.52.0 registry+https://github.com/rust-lang/crates.io-index
+241 │ │ windows-sys 0.61.2 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ windows-sys v0.52.0
+      └── ring v0.17.14
+          ├── rustls v0.23.46
+          │   ├── azam-images-bridge v0.1.0
+          │   ├── hyper-rustls v0.27.10
+          │   │   └── reqwest v0.13.5
+          │   │       ├── azam-images-bridge v0.1.0 (*)
+          │   │       ├── opentelemetry-http v0.33.1
+          │   │       │   └── opentelemetry-otlp v0.33.1
+          │   │       │       └── azam-images-bridge v0.1.0 (*)
+          │   │       └── opentelemetry-otlp v0.33.1 (*)
+          │   ├── reqwest v0.13.5 (*)
+          │   ├── rustls-platform-verifier v0.7.1
+          │   │   └── reqwest v0.13.5 (*)
+          │   ├── tokio-rustls v0.26.6
+          │   │   ├── hyper-rustls v0.27.10 (*)
+          │   │   ├── reqwest v0.13.5 (*)
+          │   │   └── tokio-tungstenite v0.26.2
+          │   │       └── azam-images-bridge v0.1.0 (*)
+          │   ├── tokio-tungstenite v0.26.2 (*)
+          │   └── tungstenite v0.26.2
+          │       └── tokio-tungstenite v0.26.2 (*)
+          └── rustls-webpki v0.103.17
+              ├── rustls v0.23.46 (*)
+              └── rustls-platform-verifier v0.7.1 (*)
+    ├ windows-sys v0.61.2
+      ├── errno v0.3.15
+      │   ├── rustix v1.1.6
+      │   │   └── tempfile v3.27.0
+      │   │       └── (dev) azam-images-bridge v0.1.0
+      │   └── signal-hook-registry v1.4.8
+      │       └── tokio v1.54.1
+      │           ├── azam-images-bridge v0.1.0 (*)
+      │           ├── hyper v1.13.0
+      │           │   ├── hyper-rustls v0.27.10
+      │           │   │   └── reqwest v0.13.5
+      │           │   │       ├── azam-images-bridge v0.1.0 (*)
+      │           │   │       ├── opentelemetry-http v0.33.1
+      │           │   │       │   └── opentelemetry-otlp v0.33.1
+      │           │   │       │       └── azam-images-bridge v0.1.0 (*)
+      │           │   │       └── opentelemetry-otlp v0.33.1 (*)
+      │           │   ├── hyper-util v0.1.21
+      │           │   │   ├── hyper-rustls v0.27.10 (*)
+      │           │   │   └── reqwest v0.13.5 (*)
+      │           │   └── reqwest v0.13.5 (*)
+      │           ├── hyper-rustls v0.27.10 (*)
+      │           ├── hyper-util v0.1.21 (*)
+      │           ├── opentelemetry-otlp v0.33.1 (*)
+      │           ├── opentelemetry_sdk v0.33.1
+      │           │   ├── azam-images-bridge v0.1.0 (*)
+      │           │   ├── opentelemetry-otlp v0.33.1 (*)
+      │           │   └── opentelemetry-proto v0.33.1
+      │           │       ├── (dev) azam-images-bridge v0.1.0 (*)
+      │           │       └── opentelemetry-otlp v0.33.1 (*)
+      │           ├── reqwest v0.13.5 (*)
+      │           ├── rmcp v3.11.0
+      │           │   └── azam-images-bridge v0.1.0 (*)
+      │           ├── tokio-rustls v0.26.6
+      │           │   ├── hyper-rustls v0.27.10 (*)
+      │           │   ├── reqwest v0.13.5 (*)
+      │           │   └── tokio-tungstenite v0.26.2
+      │           │       └── azam-images-bridge v0.1.0 (*)
+      │           ├── tokio-stream v0.1.19
+      │           │   └── opentelemetry_sdk v0.33.1 (*)
+      │           ├── tokio-tungstenite v0.26.2 (*)
+      │           ├── tokio-util v0.7.20
+      │           │   └── rmcp v3.11.0 (*)
+      │           ├── tower v0.5.3
+      │           │   ├── reqwest v0.13.5 (*)
+      │           │   └── tower-http v0.6.11
+      │           │       └── reqwest v0.13.5 (*)
+      │           └── wasm-bindgen-futures v0.4.80
+      │               └── reqwest v0.13.5 (*)
+      ├── mio v1.2.5
+      │   └── tokio v1.54.1 (*)
+      ├── rustix v1.1.6 (*)
+      ├── rustls-platform-verifier v0.7.1
+      │   └── reqwest v0.13.5 (*)
+      ├── schannel v0.1.30
+      │   └── rustls-native-certs v0.8.5
+      │       └── rustls-platform-verifier v0.7.1 (*)
+      ├── socket2 v0.6.5
+      │   ├── hyper-util v0.1.21 (*)
+      │   └── tokio v1.54.1 (*)
+      ├── tempfile v3.27.0 (*)
+      ├── tokio v1.54.1 (*)
+      └── winapi-util v0.1.11
+          ├── same-file v1.0.6
+          │   └── walkdir v2.5.1
+          │       └── (build) jni v0.22.4
+          │           └── rustls-platform-verifier v0.7.1 (*)
+          └── walkdir v2.5.1 (*)
+advisories ok, bans ok, licenses ok, sources ok
+== workflows (actionlint, zizmor)
+ INFO zizmor: 🌈 zizmor v1.33.1
+ INFO audit: zizmor: 🌈 completed .github/workflows/ci.yml
+No findings to report. Good job!
+== shell (shellcheck)
+gate: all ok
+EXIT=0

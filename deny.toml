@@ -1,0 +1,26 @@
+# cargo-deny policy (https://embarkstudios.github.io/cargo-deny/). Runs in `scripts/gate.sh security`.
+
+[graph]
+all-features = true
+
+[advisories]
+# Vulnerabilities always fail; unmaintained and unsound crates fail unless listed below with a reason.
+ignore = [
+  # chrono 0.4.45 unmaintained: pulled only by rmcp 3.11 and schemars 1.2 (no direct use); accepted 2026-11-25
+  # in docs/2026-11-25-sota-bridge.md (gate final). Revisit when rmcp drops it.
+  { id = "RUSTSEC-2026-0543", reason = "transitive via rmcp/schemars; no direct use; accepted 2026-11-25" },
+]
+
+[licenses]
+# Minimal allowlist that covers the current Cargo.lock; a new license needs review in the PR.
+allow = ["Apache-2.0", "BSD-3-Clause", "CDLA-Permissive-2.0", "ISC", "MIT", "Unicode-3.0"]
+confidence-threshold = 0.93
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

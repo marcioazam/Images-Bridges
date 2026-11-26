@@ -1,0 +1,53 @@
+# Testes e gate
+
+## Camadas
+
+| Camada | Onde | Precisa de | Roda em |
+| --- | --- | --- | --- |
+| Unit | `#[cfg(test)]` em `src/**` | nada | `test`, `coverage` |
+| Contrato sem Chrome | `tests/contract/`, `tests/report_cli.rs`, `tests/otel.rs`, `tests/environment.rs` (parte) | binário | `test`, `coverage` |
+| Fixture (com Chrome) | testes `#[ignore]` em `tests/contract/`, `tests/map_cli.rs`, `tests/environment.rs` | Chrome + Xvfb `:94`, `tests/fixtures/fake-chatgpt.html` servido em `127.0.0.1` | `coverage` |
+| Live | `tests/live.rs`, nomes `live_*` | perfil logado real, chatgpt.com | **só manual**, com decisão do dono ([ADR-0009](decisions/0009-risco-tos-aceito-uso-sob-demanda.md)) |
+
+O fixture imita o chatgpt.com e aceita modos por query, combináveis por vírgula (`?mode=growsend,pill`): `ok`,
+`slow`, `logged_out`, `draft`, `stuck`, `nocss`, `pill`, `growsend`, `ignoreclick`, `senddisabled`, `slowclear`,
+`latereasoning`, `slowconversation`, entre outros (lista completa no próprio HTML). O servidor de teste conta os envios
+(`GET /__sent`) para provar que nada foi reenviado.
+
+## Gate
+
+Um script, a mesma chamada no local e no CI ([ADR-0010](decisions/0010-gate-unico-sem-codeql-scorecard.md)):
+
+```bash
+scripts/gate.sh             # todos os estágios
+scripts/gate.sh static      # fmt, clippy (todas as features e sem default) -D warnings, limites de estrutura, systemd-analyze
+scripts/gate.sh test        # cargo test --locked --no-default-features (sem Chrome)
+scripts/gate.sh coverage    # Xvfb :94 + cargo llvm-cov com fixture; >= 80% de linhas por arquivo de src/
+scripts/gate.sh security    # gitleaks, cargo deny, actionlint, zizmor, shellcheck
+```
+
+`coverage` sobe um Xvfb próprio em `:94` se o socket não existir (e o encerra no fim) e roda
+`-- --include-ignored --skip live_ --test-threads=1`. Por isso **todo teste que gera imagem real precisa ter `live_`
+no nome e ficar em `tests/live.rs`**, e nenhum outro teste pode conter `live_` (um teste de Xvfb foi renomeado em
+2026-11-25 porque o filtro o pulava).
+
+Durante a edição, rode só o que for rápido e focado:
+
+```bash
+cargo test --locked <nome>                                                     # um teste sem Chrome
+DISPLAY=:94 cargo test --locked --test contract -- --ignored --test-threads=1 <filtro>   # fixture
+```
+
+## Regras
+
+- **Bug fix = TDD.** Teste que reproduz o defeito (no fixture, quando é comportamento da página), vermelho observado
+  contra o código antigo, correção, verde. Os dois resultados vão para o registro da tarefa em `docs/` e para o PR
+  (exemplos nos registros de 2026-11-25: commits `test(...)` vermelhos seguidos de `fix(...)`).
+- **Mudança na UI do chatgpt.com:** primeiro o fixture passa a imitar a estrutura real (vista pelo `map`), depois o
+  código. Procedimento em [operations.md](operations.md#quando-o-chatgptcom-muda).
+- **Sem rede externa nos testes** além do fixture em `127.0.0.1`; `tests/otel.rs` usa um coletor OTLP falso local.
+- **Isolamento:** `tests/common/mod.rs` dá a cada servidor de teste um `AZAM_IMAGES_HOME` e um `XDG_STATE_HOME`
+  temporários e remove as variáveis `OTEL_*` herdadas. Testes que mexem em ambiente usam `serial_test`.
+- **Cobertura** mínima de 80% das linhas por arquivo de `src/`, medida com a suíte de fixture; nenhum arquivo é
+  excluído.
+- **Flaky é defeito:** não se repete teste até passar; corrige-se a causa.

@@ -1,1 +1,6 @@
 /target/
+/.codegraph/
+# cargo llvm-cov outputs
+lcov.info
+*.profraw
+*.profdata

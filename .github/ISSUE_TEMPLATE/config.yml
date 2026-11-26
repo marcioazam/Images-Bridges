@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Diagnóstico e operação
+    url: https://github.com/marcioazam/azam-images-bridge/blob/main/docs/operations.md
+    about: Leia o guia por error_kind antes de abrir um bug.
+  - name: Vulnerabilidade
+    url: https://github.com/marcioazam/azam-images-bridge/blob/main/SECURITY.md
+    about: Nunca em issue; siga SECURITY.md.
