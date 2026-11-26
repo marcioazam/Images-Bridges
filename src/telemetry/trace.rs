@@ -93,39 +93,44 @@ impl StepRecorder {
             .await
             .map_err(Into::into);
         drop(timer);
-        let duration_ms = elapsed_ms(started);
-        match &result {
-            Ok(_) => info!(step, duration_ms, outcome = "ok", "step"),
-            Err(error) => info!(
-                step,
-                duration_ms,
-                outcome = "error",
-                error.kind = error.kind.as_str(),
-                "step"
-            ),
-        }
+        log_step(step, started, &result);
         result
     }
 
-    /// Synchronous variant for steps without awaits.
-    pub fn time<T>(&self, step: &'static str, work: impl FnOnce() -> T) -> T {
-        let _timer = StepTimer {
+    /// Synchronous variant for steps without awaits; logs the same JSON line as `run`.
+    pub fn time<T, E: Into<FlowError>>(
+        &self,
+        step: &'static str,
+        work: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, FlowError> {
+        let started = Instant::now();
+        let timer = StepTimer {
             recorder: self,
             step,
-            started: Instant::now(),
+            started,
         };
-        let started = Instant::now();
         let result = {
             let _span = info_span!("step", step).entered();
-            work()
+            work().map_err(Into::into)
         };
-        info!(
-            step,
-            duration_ms = elapsed_ms(started),
-            outcome = "ok",
-            "step"
-        );
+        drop(timer);
+        log_step(step, started, &result);
         result
+    }
+}
+
+/// One JSON line per step (AC5): outcome and, on failure, `error.kind`.
+fn log_step<T>(step: &'static str, started: Instant, result: &Result<T, FlowError>) {
+    let duration_ms = elapsed_ms(started);
+    match result {
+        Ok(_) => info!(step, duration_ms, outcome = "ok", "step"),
+        Err(error) => info!(
+            step,
+            duration_ms,
+            outcome = "error",
+            error.kind = error.kind.as_str(),
+            "step"
+        ),
     }
 }
 

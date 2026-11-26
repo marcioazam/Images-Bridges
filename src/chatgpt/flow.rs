@@ -140,7 +140,10 @@ impl BrowserSession {
             }
         }
         let steps = self.steps.clone();
-        steps.time("close", || self.close());
+        let _ = steps.time("close", || {
+            self.close();
+            Ok::<_, FlowError>(())
+        });
         result
     }
 

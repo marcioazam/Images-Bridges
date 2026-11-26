@@ -2,6 +2,8 @@
 //! backend). `serve` exports only when an OTLP endpoint variable is set (D3); any other
 //! variable pointing at the collector must produce zero connections.
 
+#![cfg(feature = "otel")]
+
 mod common;
 
 use common::*;

@@ -329,14 +329,15 @@ impl Bridge {
         steps: &StepRecorder,
     ) -> Result<Generated, FlowError> {
         // Everything is checked before the lock and Chrome (SOTA-AC10).
-        let (prompt, timeout, options) = steps
-            .time("validate", || {
+        let (prompt, timeout, options) = steps.time("validate", || {
+            let validated = || {
                 let (prompt, timeout) =
                     config::validate_request(&args.prompt, args.timeout_seconds)?;
                 let options = validate_options(&args.raw_options(), &allowed_roots())?;
                 Ok::<_, String>((prompt, timeout, options))
-            })
-            .map_err(|message| FlowError::new(ErrorKind::Validation, message))?;
+            };
+            validated().map_err(|message| FlowError::new(ErrorKind::Validation, message))
+        })?;
         let status = Arc::new(Mutex::new(String::new()));
         let _heartbeat = ctx
             .meta

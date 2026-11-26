@@ -224,7 +224,7 @@ Donos por arquivo (sequência serializa sobreposições)
 - [x] 10. Opções do generate_image e esforço Alta
 - [x] 11. structuredContent, bridge_status e report
 - [x] 12. Testes de fixture e contrato
-- [ ] 13. Skill azam-images e registro no nycode
+- [x] 13. Skill azam-images e registro no nycode
 - [ ] 14. Gate final único
 - [ ] 15. Revisão do plano executado
 - [ ] 16. Entrega e captura no IA-Brain
@@ -246,6 +246,8 @@ Usadas: 2/10. Restantes para a tarefa 14: 8.
 - 2026-11-25 (tarefa 3): o worker rodou `login` para verificar logs, o que abriu o Chrome do perfil real no desktop até o timeout de 900 s; foi encerrado pelo PID. Briefs seguintes proíbem `login`.
 
 ## Decisões
+- 2026-11-25 (tarefa 12, main thread): o teste `a_sync_step_…` (efe0322) exigia `outcome=ok` para `validate` com prompt vazio; isso contraria AC5 (outcome e `error.kind` por passo). Contrato novo: passo síncrono falho grava `outcome=error` e `error.kind` (vermelho observado: `left: "ok" right: "error"`; verde após `StepRecorder::time` devolver `Result<T, FlowError>` e compartilhar `log_step` com `run`). `tests/otel.rs` ganhou `#![cfg(feature = "otel")]`: sem a feature não há exportador, então os testes não se aplicam (antes 4 falhavam com `--no-default-features`).
+- 2026-11-25 (tarefa 13): skill `~/.nycode/agent/skills/azam-images/SKILL.md` (custo: 1 descrição de skill ≈ 230 bytes sempre carregados; corpo só sob demanda), descrição nova no `mcp.json` (backup `mcp.json.bak-2026-11-25-sota`), README (b6e529e). `check-instructions.py`: 7 problemas preexistentes (agent-contract.md linha 43, update-config.md, manifesto de fontes), nenhum da skill nova; `jq` ok; termos do AC17 todos ≥1 na skill.
 - 2026-11-25 (atualização do plano a pedido do usuário): tarefa 9 teve 2 rodadas (952ede8 preservava a pílula por Range, mas o ProseMirror real não apagava o rascunho restaurado; 8f58e9f limpa com Ctrl+A+Backspace antes de `create_image` e digita com Ctrl+End). Tarefa 10 herda a ordem do fluxo e a receita de esforço confirmadas na tarefa 8. Regra do ledger: só conta tentativa que chegou ao passo `send`.
 - 2026-11-25 (tarefa 8): causa do erro do composer, observada no artefato `01a214d7…` (`docs/evidence/sota/live1-*`): (1) `composer_state_script` lê `innerText` do composer, que inclui o texto da pílula `Create image` (`span contenteditable=false`); `clear_composer` vê "rascunho", `focus_composer_script` faz `selectAllChildren` e Backspace/`insertText` apagam a pílula (screenshot sem pílula) — o modo imagem se perde em toda chamada; (2) o clique confiável no Send usa um ponto medido enquanto o composer cresce para várias linhas (Send em y≈357 vazio, y≈446 com o texto): o clique cai no texto, nada é enviado e o estado final é Send visível/habilitado com o texto intacto. Explica o padrão: 87 chars (1 linha) ok; 207/515/1.400/1.827 chars (várias linhas) falham. Hipóteses send_disabled e slowclear descartadas pelo estado `send.disabled=false`, `stop.visible=false`, URL sem `/c/`. A 2ª geração de repro não foi gasta.
 - 2026-11-25 (tarefa 8): console mostrou React #418 (hidratação) e Statsig; sem relação comprovada com o envio.

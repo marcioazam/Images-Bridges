@@ -159,7 +159,8 @@ fn hex32_nonzero(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) && id.bytes().any(|b| b != b'0')
 }
 
-/// Synchronous steps log too (AC5): `validate` is exactly one line with the call fields.
+/// Synchronous steps log too (AC5): `validate` is exactly one line with the call fields, and
+/// an empty prompt marks it as a validation error, never `ok`.
 #[test]
 #[serial]
 fn a_sync_step_is_one_json_log_line_with_call_id_duration_and_trace_id() {
@@ -182,7 +183,8 @@ fn a_sync_step_is_one_json_log_line_with_call_id_duration_and_trace_id() {
         .collect();
     assert_eq!(steps.len(), 1, "one validate line");
     let line = &steps[0];
-    assert_eq!(line["fields"]["outcome"], "ok");
+    assert_eq!(line["fields"]["outcome"], "error", "{line}");
+    assert_eq!(line["fields"]["error.kind"], "validation", "{line}");
     assert!(line["fields"]["duration_ms"].is_u64(), "{line}");
     let call_id = summary["call_id"].as_str().unwrap();
     assert!(line.to_string().contains(call_id), "call_id: {line}");

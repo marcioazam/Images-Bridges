@@ -292,15 +292,13 @@ impl BrowserSession {
         let steps = self.steps.clone();
         let raw = steps.run("download", self.fetch_images(exclude)).await?;
         let utc_ms = jiff::Timestamp::now().as_millisecond();
-        steps
-            .time("save", || {
-                let mut saved = save_all(&self.paths.out_dir, utc_ms, std::process::id(), raw)?;
-                if let (Some(dir), filename) = output {
-                    copy_to_output(dir, filename, &mut saved)?;
-                }
-                Ok::<_, String>(saved)
-            })
-            .map_err(FlowError::from)
+        steps.time("save", || {
+            let mut saved = save_all(&self.paths.out_dir, utc_ms, std::process::id(), raw)?;
+            if let (Some(dir), filename) = output {
+                copy_to_output(dir, filename, &mut saved)?;
+            }
+            Ok::<_, String>(saved)
+        })
     }
 
     async fn fetch_images(&self, exclude: &[String]) -> Result<Vec<Vec<u8>>, FlowError> {
