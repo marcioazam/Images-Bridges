@@ -114,8 +114,18 @@ impl StepRecorder {
             step,
             started: Instant::now(),
         };
-        let _span = info_span!("step", step).entered();
-        work()
+        let started = Instant::now();
+        let result = {
+            let _span = info_span!("step", step).entered();
+            work()
+        };
+        info!(
+            step,
+            duration_ms = elapsed_ms(started),
+            outcome = "ok",
+            "step"
+        );
+        result
     }
 }
 
@@ -136,14 +146,16 @@ pub fn remote_context(
 }
 
 /// Root span of one `tools/call` (semconv MCP attributes); `error.type` and `outcome` are
-/// filled in at the end of the call.
+/// filled in at the end of the call. Also returns the call's `trace_id`: the OTel one when
+/// valid, else a local 32-hex id; either way it is recorded on the span so every step line
+/// (which inherits the span fields) carries it.
 pub fn root_span(
     tool: &str,
     request_id: &str,
     call_id: &str,
     traceparent: Option<&str>,
     tracestate: Option<&str>,
-) -> Span {
+) -> (Span, String) {
     let span = info_span!(
         "tools/call generate_image",
         mcp.method.name = "tools/call",
@@ -162,13 +174,12 @@ pub fn root_span(
         if let Some(cx) = remote_context(traceparent, tracestate) {
             let _ = span.set_parent(cx);
         }
-        if let Some(id) = trace_id_of(&span) {
-            span.record("trace_id", id.as_str());
-        }
     }
     #[cfg(not(feature = "otel"))]
     let _ = (traceparent, tracestate);
-    span
+    let id = trace_id_of(&span).unwrap_or_else(|| uuid::Uuid::now_v7().simple().to_string());
+    span.record("trace_id", id.as_str());
+    (span, id)
 }
 
 /// Trace id of the span when an OTel layer is installed.
@@ -213,6 +224,12 @@ impl CallGuard {
             steps: StepRecorder::default(),
             done: false,
         }
+    }
+
+    /// Overrides the trace id (the local one when no OTel layer is installed).
+    pub fn with_trace_id(mut self, trace_id: String) -> Self {
+        self.trace_id = Some(trace_id);
+        self
     }
 
     pub fn steps(&self) -> StepRecorder {

@@ -121,8 +121,7 @@ fn log_lines(home: &std::path::Path) -> Vec<Value> {
         .collect()
 }
 
-/// Async steps (`xvfb` here) write one JSON line when they end. Synchronous steps
-/// (`validate`, `save`, `close`) write none: see the AC5 gap in the task 12 record.
+/// Async steps (`xvfb` here) write one JSON line when they end.
 #[test]
 #[serial]
 fn an_async_step_is_one_json_log_line_with_call_id_and_duration() {

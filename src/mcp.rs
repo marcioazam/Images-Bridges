@@ -411,7 +411,7 @@ impl Bridge {
     ) -> CallToolResult {
         let _active = ActiveCall::enter(&self.active);
         let call_id = new_call_id();
-        let span = root_span(
+        let (span, trace_id) = root_span(
             "generate_image",
             &ctx.id.to_string(),
             &call_id,
@@ -420,7 +420,8 @@ impl Bridge {
         );
         // Declared after `_active` so the summary line is written before the call counts as done.
         let started = Instant::now();
-        let mut guard = CallGuard::new(&call_id, &span, &args.prompt, self.state_dir.clone());
+        let mut guard = CallGuard::new(&call_id, &span, &args.prompt, self.state_dir.clone())
+            .with_trace_id(trace_id);
         let steps = guard.steps();
         let result = self
             .call(&ctx, &args, &call_id, &steps)
