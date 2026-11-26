@@ -226,7 +226,7 @@ Donos por arquivo (sequência serializa sobreposições)
 - [x] 12. Testes de fixture e contrato
 - [x] 13. Skill azam-images e registro no nycode
 - [x] 14. Gate final único
-- [ ] 15. Revisão do plano executado
+- [x] 15. Revisão do plano executado
 - [ ] 16. Entrega e captura no IA-Brain
 
 ## Ledger live (D4: máx. 10 gerações)
