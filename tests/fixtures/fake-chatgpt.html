@@ -218,6 +218,37 @@
       $('gallery').appendChild(holder);
     }, 800);
   }
+  // slowconversation: the real /c/<id> after a fresh generation. The user turn is marked only
+  // with data-markdown-text-tone; the old image is a "Loading images…" placeholder that gets its
+  // src after 2 s; the + button shows up (and enables) 8 s after the load.
+  if (has('slowconversation') && location.pathname.startsWith('/c/')) {
+    const user = document.createElement('div');
+    user.setAttribute('data-markdown-text-tone', 'user-message');
+    $('turns').appendChild(user);
+    const body = document.createElement('div');
+    body.setAttribute('data-response-body', '');
+    body.innerHTML = '<div aria-hidden="true"><div class="Placeholder-x"></div><span class="sr-only" role="status">Loading images…</span></div>';
+    $('turns').appendChild(body);
+    setTimeout(() => {
+      body.innerHTML = '';
+      const canvas = document.createElement('canvas');
+      canvas.width = 16;
+      canvas.height = 16;
+      canvas.getContext('2d').fillRect(0, 0, 16, 16);
+      const holder = document.createElement('div');
+      holder.setAttribute('data-testid', 'generated-image-preview');
+      const img = document.createElement('img');
+      img.alt = 'Generated image 0';
+      img.src = canvas.toDataURL('image/png');
+      holder.appendChild(img);
+      $('gallery').appendChild(holder);
+    }, 2000);
+    if ($('plus')) {
+      $('plus').hidden = true;
+      $('plus').disabled = true;
+      setTimeout(() => { $('plus').hidden = false; $('plus').disabled = false; }, 8000);
+    }
+  }
   $('plus')?.addEventListener('click', () => $('menu').classList.toggle('open'));
   $('menu').addEventListener('click', (event) => {
     const item = event.target.closest('button');

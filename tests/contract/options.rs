@@ -362,6 +362,26 @@ fn a_conversation_downloads_only_the_new_image() {
     assert!(outcome.text().contains("chat: http://127.0.0.1:"));
 }
 
+/// AC12 (live): the real conversation hydrates late (placeholder image, user turn marked only by
+/// `data-markdown-text-tone`, `+` after 8 s); the old image must not be downloaded as new.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn a_slow_conversation_waits_for_hydration_and_plus() {
+    let (home, mut client) = session("mode=slowconversation");
+    let outcome = generate(
+        &mut client,
+        json!({"conversation_url": "https://chatgpt.com/c/x"}),
+    );
+    assert!(!outcome.is_error(), "{}", outcome.text());
+    assert_eq!(outcome.image_blocks().len(), 1, "{}", outcome.text());
+    let files = files_in(&home.path().join("out"));
+    assert_eq!(files.len(), 1, "{files:?}");
+    let bytes = fs::read(&files[0]).unwrap();
+    assert_eq!(u32::from_be_bytes(bytes[16..20].try_into().unwrap()), 32);
+    assert_eq!(only_sent()["path"], "/c/x");
+}
+
 /// AC13: a copy in `output_dir` (created 0700) with `create_new`: a second call gets `-1`.
 #[test]
 #[ignore = "requer Chrome + Xvfb (DISPLAY)"]
