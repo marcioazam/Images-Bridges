@@ -16,7 +16,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "process", "signal", "io-std", "io-util", "fs"] }
 futures-util = "0.3"
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
-nix = { version = "0.30", default-features = false, features = ["fs", "signal", "process"] }
+nix = { version = "0.32", default-features = false, features = ["fs", "signal", "process"] }
 jiff = "0.2"
 base64 = "0.22"
 rmcp = { version = "3.11.0", features = ["server", "macros", "transport-io"] }
