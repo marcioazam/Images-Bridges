@@ -1,5 +1,5 @@
 # Same toolchain locally and in CI; Dependabot (rust-toolchain ecosystem) proposes bumps.
 [toolchain]
-channel = "1.100.0"
+channel = "1.100.1"
 components = ["clippy", "rustfmt", "llvm-tools-preview"]
 profile = "minimal"
