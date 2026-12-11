@@ -352,6 +352,35 @@ tempos abaixo estão inflados em relação a uma máquina calma.
   - `cargo fmt --check` e `clippy --all-targets --all-features -D warnings`: limpos;
   - ao vivo: gerações #2 e #3 do ledger, com download pelo menu e `titles` preenchidos.
 
+### Fase D (gate): S10, teste unitário instável no fixture da sessão quente
+
+- **Sintoma.** A primeira rodada do gate no head `ba10ebf` falhou no estágio `test` (unitários, sem Chrome), em
+  19 s e sem OOM no journal. Dois testes de `src/browser/warm.rs` caíram:
+  - `only_the_profiles_own_group_leader_is_a_browser`: `is_browser` falso logo depois do spawn;
+  - `the_status_counts_only_a_validated_browser`: `(false, None, None)` em vez de `(true, …)`.
+- **Reprodução, intermitente:**
+  - na suíte em paralelo, 2 falhas em 6 rodadas;
+  - com uma thread só, também 2 em 6 (interferência entre testes descartada);
+  - isolados, 1 em 80.
+- **Causa.** O helper de teste `stand_in` devolvia o processo substituto do Chrome logo depois do spawn, e o teste lia
+  `/proc/<pid>/cmdline` na hora.
+  - O kernel acorda o processo pai (vfork do `posix_spawn`, ou o pipe `CLOEXEC` no caminho com fork) em
+    `begin_new_exec`. Isso acontece antes de `create_elf_tables` gravar os argumentos do processo novo, e nessa janela o
+    `cmdline` sai vazio.
+  - Prova fora do bridge: lendo o `cmdline` logo depois do spawn do mesmo `sh`, 145 de 600 leituras vieram vazias, e
+    1 veio com o `cmdline` do pai.
+  - Produção não é afetada. O `is_browser` só valida um Chrome lançado há tempo: o estado é gravado depois de o
+    Chrome responder no CDP. Mesmo na janela, o resultado seria seguro: o estado é descartado e a chamada parte a
+    frio.
+- **Correção.** O `stand_in` passou a esperar, até 5 s, o `cmdline` do substituto nomear o perfil, e falha com
+  mensagem clara se não nomear. Nenhuma asserção mudou.
+- **Verde:**
+  - os dois testes isolados: 0 falhas em 80 rodadas;
+  - a suíte de unitários: 8 de 8 em paralelo e 4 de 4 com uma thread (203 testes cada);
+  - `clippy -D warnings` limpo nas variantes `--all-features` e `--no-default-features`.
+- **Fora do escopo:** o teste `sweeping_kills_only_processes_on_the_profile`, em `src/browser/process.rs`, é de antes
+  desta tarefa. Ele cobre a mesma janela com uma espera fixa de 100 ms e nunca falhou nos gates. Fica como está.
+
 ## Ledger de gerações reais
 
 | # | Quando | Caso | Resultado |
@@ -402,6 +431,7 @@ Fontes:
 | Ao vivo, `check_ui` com o binário desta branch | ok: painel e menus reais abertos por cliques humanos | ledger (linha sem número) |
 | Ao vivo, reuso | ok: 2 gerações, mesmo PID, `reuse` 31 ms, downloads pelo menu, Chrome fechado na saída | ledger #2 e #3 |
 | `test-gaming-check` (`doces.py --base main`) | 18 achados, todos marcadores `#[ignore]`, justificados abaixo | `~/.cache/azam-images-bridge/logs/doces-humano.log` |
+| Gate (`scripts/gate.sh`), 1ª rodada no head `ba10ebf` | vermelho no estágio `test` por um teste instável do fixture (S10), sem OOM; corrigido | `~/.cache/git-deliver/azam-images-bridge/20261211T192801Z-gate/gate.log` |
 | Gate (`scripts/gate.sh`) no head final | ver o PR e o relatório final, porque este registro faz parte do commit testado | prova do `git-deliver` |
 
 Achados do `test-gaming-check`, mantidos com justificativa:

@@ -356,7 +356,9 @@ pub(super) mod tests {
     }
 
     /// A stand-in for Chrome: a shell leading its own group (`leader`) with the profile as its
-    /// `--user-data-dir`.
+    /// `--user-data-dir`. Returned once its command line shows the profile: right after the spawn
+    /// the kernel may still be in the `exec`, and `/proc/<pid>/cmdline` then reads empty (or the
+    /// parent's). A test asserting at once failed about 1 run in 3 (gate of 2026-12-11, S10).
     pub(in crate::browser) fn stand_in(profile: &Path, leader: bool) -> Child {
         let mut command = Command::new("sh");
         command
@@ -365,7 +367,14 @@ pub(super) mod tests {
         if leader {
             command.process_group(0);
         }
-        command.spawn().expect("spawn the stand-in")
+        let child = command.spawn().expect("spawn the stand-in");
+        let pid = child.id();
+        assert!(
+            eventually(|| fs::read(format!("/proc/{pid}/cmdline"))
+                .is_ok_and(|cmdline| names_user_data_dir(&cmdline, profile))),
+            "the stand-in {pid} never showed its --user-data-dir"
+        );
+        child
     }
 
     /// Polls `done` for up to five seconds: a killed process needs a moment before the
