@@ -235,6 +235,12 @@ Lacunas:
 
 ## Evidência
 
+Os caminhos em `/tmp` citados neste registro já não existem: logs, sondas `/tmp/flowmap/` e a cópia
+`/tmp/nycode-e2e-out`. O `/tmp` desta máquina é tmpfs, e o `tmp-guard` apaga por idade o que fica parado por ≥ 30 min
+com o `/tmp` acima de ~80%. Os números e as mensagens de cada etapa ficam transcritos aqui. As imagens e o
+`calls.jsonl` de cada `call_id` ficam em `~/.local/share/azam-images-bridge/out/` e `~/.local/state/azam-images-bridge/`.
+Os logs dos gates ficam em `~/.cache/git-deliver/`.
+
 ### Fixture (Chrome + Xvfb `:94`, `tests/fixtures/fake-flow.html`)
 
 | Etapa | Resultado | Log |
