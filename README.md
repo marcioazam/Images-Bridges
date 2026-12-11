@@ -1,40 +1,50 @@
 # azam-images-bridge
 
-Servidor [MCP](https://modelcontextprotocol.io) (stdio) em Rust que gera imagens pelo **ChatGPT web** ("Create
-image") num Chrome dedicado e invisível (Xvfb), e devolve os arquivos ao agente. Feito para o
-[nycode](https://github.com/marcioazam/nycode); funciona com qualquer cliente MCP stdio.
+Servidor [MCP](https://modelcontextprotocol.io) (stdio) em Rust que gera imagens por dois provedores, cada um num
+Chrome dedicado e invisível (Xvfb), e devolve os arquivos ao agente:
+
+- **GPT**: ChatGPT web ("Create image"), tool `generate_image`.
+- **NanoBanana**: Google Flow (Gemini Image: Nano Banana 3, 2.1, 2 Lite e Pro), tool `generate_image_nanobanana`.
+
+Feito para o [nycode](https://github.com/marcioazam/nycode); funciona com qualquer cliente MCP stdio.
 
 > [!WARNING]
-> Automatizar o ChatGPT web e extrair o resultado programaticamente viola os termos de uso da OpenAI e pode
-> suspender a conta. O dono do projeto aceitou esse risco ([ADR 0009](docs/decisions/0009-risco-tos-aceito-uso-sob-demanda.md)). Use sob demanda, uma
-> chamada por imagem, nunca em loop ou lote.
+> Automatizar o ChatGPT web ou o Google Flow e extrair o resultado programaticamente pode violar os termos de uso
+> dos serviços e suspender a conta. O dono do projeto aceitou esse risco ([ADR 0009](docs/decisions/0009-risco-tos-aceito-uso-sob-demanda.md), [ADR 0011](docs/decisions/0011-provedor-nanobanana-google-flow.md)). Use sob demanda, uma
+> chamada por pedido, nunca em loop ou lote.
 
-Estado: funcional, uso pessoal (Linux). Geração real verificada em 2026-11-25 (prompt longo, 16:9 transparente,
-imagem de referência, continuação de conversa).
+Estado: funcional, uso pessoal (Linux). Geração real verificada em 2026-11-25 no ChatGPT (prompt longo, 16:9
+transparente, imagem de referência, continuação de conversa) e em 2026-12-11 no Flow
+([registro](docs/2026-12-11-nanobanana-flow.md)).
 
 ## Como funciona
 
 ```text
-cliente MCP ──stdio──▶ azam-images-bridge ──CDP──▶ Chrome (perfil dedicado, Xvfb :94) ──▶ chatgpt.com
-                              │
-                              └──▶ out/<arquivo>.png + structuredContent
+cliente MCP ──stdio──▶ azam-images-bridge ──CDP──▶ Chrome (chrome-profile/, Xvfb :94) ──▶ chatgpt.com
+                              │            └─CDP──▶ Chrome (flow-profile/, Xvfb :94)   ──▶ flow.google.com/project/<id>
+                              └──▶ out/<arquivo> + structuredContent
 ```
 
-Cada chamada abre o Chrome com o perfil logado, entra no modo "Create image", sobe o esforço de raciocínio para Alta,
-anexa referências, digita, envia (confirmado por sinal, nunca reenviado), espera a imagem, salva e fecha o Chrome. Um
-lock serializa as chamadas. Os elementos da UI têm fallback css → árvore ARIA → teclado, para sobreviver a mudanças do
-chatgpt.com. Detalhes: [docs/architecture.md](docs/architecture.md).
+No GPT, cada chamada abre o Chrome com o perfil logado, entra no modo "Create image", sobe o esforço de raciocínio
+para Alta, anexa referências, digita, envia (confirmado por sinal, nunca reenviado), espera a imagem, salva e fecha o
+Chrome. No NanoBanana, abre o projeto do Flow, desliga o agente, escolhe modelo, proporção, resolução, raciocínio e
+quantidade no painel (e confere), sobe as referências, envia uma vez, espera os blocos novos e baixa o original ou o
+upscale 2K/4K pelo menu de cada imagem. Cada provedor tem o seu perfil e o seu lock. Os elementos da UI têm fallback
+css → árvore ARIA → teclado, para sobreviver a mudanças das páginas. Detalhes:
+[docs/architecture.md](docs/architecture.md).
 
 ## Requisitos
 
 Linux com systemd de usuário, Google Chrome em `/usr/bin/google-chrome`, Xvfb e Rust (versão fixada em
-`rust-toolchain.toml`). Uma conta do ChatGPT com geração de imagens.
+`rust-toolchain.toml`). Uma conta do ChatGPT com geração de imagens e/ou uma conta Google com acesso ao Flow e um
+projeto criado nele.
 
 ## Instalação
 
 ```bash
 scripts/install.sh            # build release, binário em ~/.local/share/azam-images-bridge/bin/, unit Xvfb :94
 azam-images-bridge login      # no desktop: entre no ChatGPT e feche a janela
+AZAM_IMAGES_FLOW_URL=https://flow.google.com/project/<id> azam-images-bridge login --nanobanana   # conta Google
 ```
 
 Registro no nycode (`~/.nycode/agent/mcp.json`):
@@ -43,10 +53,10 @@ Registro no nycode (`~/.nycode/agent/mcp.json`):
 "azam-images-bridge": {
   "command": "~/.local/share/azam-images-bridge/bin/azam-images-bridge",
   "args": ["serve"],
-  "env": {"DISPLAY": ":94"},
+  "env": {"DISPLAY": ":94", "AZAM_IMAGES_FLOW_URL": "https://flow.google.com/project/<id>"},
   "timeout": 600,
   "exposure": "deferred",
-  "description": "…uma chamada por imagem, sem loops"
+  "description": "…uma chamada por pedido, sem loops"
 }
 ```
 
@@ -79,12 +89,49 @@ Erro (`isError: true`): texto com prefixo estável (`login necessário…`, `o C
 Só leitura: versão, Xvfb ativo, perfil, lock, login conhecido, última chamada e contagem de 24 h. Com
 `check_ui: true` abre a home do ChatGPT e informa a estratégia que achou cada elemento, sem clicar nem enviar.
 
+### `generate_image_nanobanana`
+
+| Parâmetro | Regra |
+| --- | --- |
+| `prompt` | obrigatório, 1–4000 caracteres; descrição narrativa da cena funciona melhor |
+| `model` | `nano-banana-3` (padrão), `nano-banana-2.1`, `nano-banana-2-lite`, `nano-banana-pro` |
+| `aspect_ratio` | `1:1` (padrão), `16:9`, `9:16`, `4:3`, `3:4`, `3:2`, `2:3`, `5:4`, `4:5`, `21:9`, `4:1`, `1:4`, `8:1`, `1:8` |
+| `resolution` | `1k` ou `2k` (padrão), só no `nano-banana-3` |
+| `reasoning` | `low`, `medium` ou `high` (padrão), só no `nano-banana-3` e no `nano-banana-2.1` |
+| `count` | 1–4 variações numa chamada (padrão 1) |
+| `download` | `original` (padrão), `2k` ou `4k` (upscale do Flow, ~10 s por imagem; 4K exige plano Ultra) |
+| `reference_images` | 1–4 arquivos PNG/JPEG/WebP sob `$HOME` ou `/tmp` (personagem, produto, estilo, imagem a editar) |
+| `output_dir`, `filename`, `timeout_seconds` | como no `generate_image` |
+
+Opção que o modelo não tem é erro `validation` antes de abrir o Chrome. Sucesso: texto por imagem e
+`projeto: <url>`, blocos `image` e `structuredContent`
+`{call_id, project_url, model, aspect_ratio, resolution, reasoning, count, download, credits, media_ids, titles,
+duration_ms, images}`. Erros com os mesmos `error_kind` do GPT (`login necessário: rode \`azam-images-bridge login
+--nanobanana\``, `o Flow não gerou a imagem: …`, `o Flow não aceitou o comando: …`). Mapa da UI:
+[docs/flow-element-map.md](docs/flow-element-map.md).
+
+### `nanobanana_status`
+
+Só leitura: os campos do `bridge_status` para o perfil do Flow, mais `configured`, `project_url` e `options`. Com
+`check_ui: true` abre o projeto e devolve a estratégia de cada elemento e as opções da UI ao vivo (modelos,
+proporções, grupos, créditos), sem selecionar nem enviar.
+
+## Prompts MCP
+
+| Prompt | Argumentos | Faz |
+| --- | --- | --- |
+| `nanobanana_image` | `idea`, `style`, `aspect_ratio`, `text`, `references` | monta um prompt narrativo no padrão do Google e chama `generate_image_nanobanana` uma vez |
+| `nanobanana_edit` | `image_path`, `change`, `keep` | edição: descreve só a mudança, preserva o resto, envia a imagem como referência |
+| `chatgpt_image` | `idea`, `aspect_ratio`, `transparent` | prompt claro e uma chamada de `generate_image` |
+
+No nycode: `/mcp__azam-images-bridge__nanobanana_image` (idem para os outros).
+
 ## Subcomandos
 
 | Comando | Faz |
 | --- | --- |
 | `serve` | servidor MCP stdio |
-| `login` | abre o Chrome do perfil no desktop para login humano |
+| `login [--nanobanana]` | abre o Chrome do perfil no desktop para login humano (`--nanobanana`: perfil do Flow, no projeto) |
 | `map [--dump <dir>] [--create-image] [--attach <png>] [--open <url>]` | mapeia a UI sem enviar nada ([contrato](docs/chatgpt-element-map.md)) |
 | `report [--since <N>(m\|h\|d)] [--json]` | resumo de `calls.jsonl`: ok/erro, p50/p95, erros por tipo |
 
@@ -92,8 +139,9 @@ Só leitura: versão, Xvfb ativo, perfil, lock, login conhecido, última chamada
 
 | Variável | Padrão | Uso |
 | --- | --- | --- |
-| `AZAM_IMAGES_HOME` | `~/.local/share/azam-images-bridge` | `chrome-profile/`, `profile.lock`, `out/` (0700) |
+| `AZAM_IMAGES_HOME` | `~/.local/share/azam-images-bridge` | `chrome-profile/`, `profile.lock`, `flow-profile/`, `flow-profile.lock`, `out/` (0700) |
 | `AZAM_IMAGES_URL` | `https://chatgpt.com/` | só chatgpt.com (https) ou `http://127.0.0.1:<porta>` (fixture) |
+| `AZAM_IMAGES_FLOW_URL` | — | projeto do Flow para o NanoBanana: só `https://flow.google.com/project/<id>` ou `http://127.0.0.1:<porta>` (fixture); sem ela as tools do Flow respondem `validation`, valor inválido impede o `serve` |
 | `AZAM_IMAGES_CHROME` | `/usr/bin/google-chrome` | binário do Chrome |
 | `AZAM_IMAGES_DISPLAY` | `:94` | Xvfb dedicado; o `DISPLAY` herdado é ignorado por `serve`, `map` e `check_ui` |
 | `AZAM_IMAGES_XVFB_WAIT` | `10` | espera pelo Xvfb, 1–60 s |

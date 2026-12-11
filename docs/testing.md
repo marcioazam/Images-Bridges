@@ -5,14 +5,29 @@
 | Camada | Onde | Precisa de | Roda em |
 | --- | --- | --- | --- |
 | Unit | `#[cfg(test)]` em `src/**` | nada | `test`, `coverage` |
-| Contrato sem Chrome | `tests/contract/`, `tests/report_cli.rs`, `tests/otel.rs`, `tests/environment.rs` (parte) | binário | `test`, `coverage` |
-| Fixture (com Chrome) | testes `#[ignore]` em `tests/contract/`, `tests/map_cli.rs`, `tests/environment.rs` | Chrome + Xvfb `:94`, `tests/fixtures/fake-chatgpt.html` servido em `127.0.0.1` | `coverage` |
-| Live | `tests/live.rs`, nomes `live_*` | perfil logado real, chatgpt.com | **só manual**, com decisão do dono ([ADR-0009](decisions/0009-risco-tos-aceito-uso-sob-demanda.md)) |
+| Contrato sem Chrome | `tests/contract/`, `tests/flow/basic.rs`, `tests/report_cli.rs`, `tests/otel.rs`, `tests/environment.rs` (parte) | binário | `test`, `coverage` |
+| Fixture (com Chrome) | testes `#[ignore]` em `tests/contract/`, `tests/flow/`, `tests/map_cli.rs`, `tests/environment.rs` | Chrome + Xvfb `:94`, `tests/fixtures/fake-chatgpt.html` e `tests/fixtures/fake-flow.html` servidos em `127.0.0.1` | `coverage` |
+| Live | `tests/live.rs`, nomes `live_*` (os do Flow são `live_nanobanana_*` e leem `AZAM_IMAGES_FLOW_URL` do ambiente) | perfil logado real, chatgpt.com ou Google Flow | **só manual**, com decisão do dono ([ADR-0009](decisions/0009-risco-tos-aceito-uso-sob-demanda.md)) |
 
 O fixture imita o chatgpt.com e aceita modos por query, combináveis por vírgula (`?mode=growsend,pill`): `ok`,
 `slow`, `logged_out`, `draft`, `stuck`, `nocss`, `pill`, `growsend`, `ignoreclick`, `senddisabled`, `slowclear`,
 `latereasoning`, `slowconversation`, entre outros (lista completa no próprio HTML). O servidor de teste conta os envios
 (`GET /__sent`) para provar que nada foi reenviado.
+
+O fixture do Flow responde em `/flow?mode=…` (`tests/common/mod.rs::flow_url`): `ok`, `logged_out`, `agent`, `video`,
+`dirty`, `detail`, `fail`, `partial`, `snackfail`, `ignoreclick`, `deaf`, `nomenu`, `nocss`, `slow`, `latetiles`, e
+`delay=<ms>` para o tempo de geração. Cada envio aceito manda as configurações vistas pela página em
+`/__sent?d=<json>` (`SENT_PAYLOADS`), e os testes conferem modelo, proporção, grupos, modo, agente e chips no que
+foi enviado. Imagens falsas: `/flow-img/*` (512 px) e `/flow-dl/<id>-<1K|2K|4K>.png` (download).
+
+Em todos os modos, o fixture reproduz as armadilhas de clique medidas no Flow real
+([mapa](flow-element-map.md), regra "Clique só no que recebe o ponteiro"):
+- Cada menu abre com 30 ms opaco e com a animação de saída ainda ativa.
+- Depois o menu cresce a partir de opacidade 0, com `mat-menu-panel-animating` (`pointer-events: none`).
+- Um press que cai nessas janelas se perde.
+- Cada download mostra por 1,5 s um toast que cobre o "Mais opções" dos blocos da primeira linha.
+
+Um clique sem o teste de ponto falha em quase toda a suíte.
 
 ## Gate
 
@@ -36,6 +51,7 @@ Durante a edição, rode só o que for rápido e focado:
 ```bash
 cargo test --locked <nome>                                                     # um teste sem Chrome
 DISPLAY=:94 cargo test --locked --test contract -- --ignored --test-threads=1 <filtro>   # fixture
+DISPLAY=:94 cargo test --locked --test flow -- --ignored --test-threads=1 <filtro>       # fixture do Flow
 ```
 
 ## Regras
@@ -43,11 +59,13 @@ DISPLAY=:94 cargo test --locked --test contract -- --ignored --test-threads=1 <f
 - **Bug fix = TDD.** Teste que reproduz o defeito (no fixture, quando é comportamento da página), vermelho observado
   contra o código antigo, correção, verde. Os dois resultados vão para o registro da tarefa em `docs/` e para o PR
   (exemplos nos registros de 2026-11-25: commits `test(...)` vermelhos seguidos de `fix(...)`).
-- **Mudança na UI do chatgpt.com:** primeiro o fixture passa a imitar a estrutura real (vista pelo `map`), depois o
-  código. Procedimento em [operations.md](operations.md#quando-o-chatgptcom-muda).
+- **Mudança na UI do chatgpt.com ou do Flow:** primeiro o fixture passa a imitar a estrutura real (vista pelo `map` ou
+  pelo `nanobanana_status` com `check_ui`), depois o código. Procedimento em
+  [operations.md](operations.md#quando-o-chatgptcom-muda) e [flow-element-map.md](flow-element-map.md#quando-o-flow-muda).
 - **Sem rede externa nos testes** além do fixture em `127.0.0.1`; `tests/otel.rs` usa um coletor OTLP falso local.
 - **Isolamento:** `tests/common/mod.rs` dá a cada servidor de teste um `AZAM_IMAGES_HOME` e um `XDG_STATE_HOME`
-  temporários e remove as variáveis `OTEL_*` herdadas. Testes que mexem em ambiente usam `serial_test`.
+  temporários e remove as variáveis `OTEL_*` e `AZAM_IMAGES_FLOW_URL` herdadas (o teste passa a URL do fixture
+  explicitamente). Testes que mexem em ambiente usam `serial_test`.
 - **Cobertura** mínima de 80% das linhas por arquivo de `src/`, medida com a suíte de fixture; nenhum arquivo é
   excluído.
 - **Flaky é defeito:** não se repete teste até passar; corrige-se a causa.

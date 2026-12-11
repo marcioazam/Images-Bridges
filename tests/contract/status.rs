@@ -25,13 +25,25 @@ fn status(client: &mut McpClient, arguments: Value) -> CallOutcome {
     )
 }
 
+/// Contract 2026-12-11: four tools (ChatGPT `generate_image`/`bridge_status` plus NanoBanana
+/// `generate_image_nanobanana`/`nanobanana_status`); before it there were exactly two.
 #[test]
-fn tools_list_shows_two_tools_with_input_and_output_schemas() {
+fn tools_list_shows_every_tool_with_input_and_output_schemas() {
     let home = tempfile::tempdir().unwrap();
     let (mut client, _) = McpClient::start(Some(home.path()), Some("http://127.0.0.1:9/"));
     let list = client.tools_list();
-    assert_eq!(list["tools"].as_array().unwrap().len(), 2, "{list}");
-    for name in ["generate_image", "bridge_status"] {
+    let names = [
+        "generate_image",
+        "bridge_status",
+        "generate_image_nanobanana",
+        "nanobanana_status",
+    ];
+    assert_eq!(
+        list["tools"].as_array().unwrap().len(),
+        names.len(),
+        "{list}"
+    );
+    for name in names {
         let tool = tool(&list, name);
         assert_eq!(tool["inputSchema"]["type"], "object", "{name}");
         assert_eq!(tool["outputSchema"]["type"], "object", "{name}");

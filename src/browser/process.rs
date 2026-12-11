@@ -327,16 +327,20 @@ pub async fn wait_for_json<T: for<'de> Deserialize<'de>>(
 
 const EARLY_EXIT_WARNING: Duration = Duration::from_secs(3);
 
-pub async fn run_login(config: &Config, paths: &Paths) -> Result<(), String> {
+/// Opens `url` with the profile of `paths` on the current desktop for a manual sign-in.
+pub async fn run_login(config: &Config, paths: &Paths, url: &str) -> Result<(), String> {
     let _lock = lock_profile(paths, Instant::now()).await?;
     let mut child = launch_browser(&LaunchOptions {
         executable: &config.browser_executable,
         paths,
-        url: &config.chatgpt_url,
+        url,
         cdp_port: None,
         display: DisplayTarget::Desktop,
     })?;
-    info!("Chrome opened on the current DISPLAY; sign in to ChatGPT, then close the window");
+    info!(
+        url,
+        "Chrome opened on the current DISPLAY; sign in, then close the window"
+    );
     let started = std::time::Instant::now();
     let wait = tokio::task::spawn_blocking(move || {
         let status = child.wait();

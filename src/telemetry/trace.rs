@@ -212,6 +212,8 @@ pub struct CallGuard {
     state_dir: Option<PathBuf>,
     call_id: String,
     trace_id: Option<String>,
+    /// `tool` of the `calls.jsonl` line (default `generate_image`).
+    tool: &'static str,
     prompt: (String, usize, String),
     started: Instant,
     steps: StepRecorder,
@@ -224,6 +226,7 @@ impl CallGuard {
             state_dir,
             call_id: call_id.to_owned(),
             trace_id: trace_id_of(span),
+            tool: "generate_image",
             prompt: prompt_digest(prompt),
             started: Instant::now(),
             steps: StepRecorder::default(),
@@ -234,6 +237,11 @@ impl CallGuard {
     /// Overrides the trace id (the local one when no OTel layer is installed).
     pub fn with_trace_id(mut self, trace_id: String) -> Self {
         self.trace_id = Some(trace_id);
+        self
+    }
+
+    pub fn with_tool(mut self, tool: &'static str) -> Self {
+        self.tool = tool;
         self
     }
 
@@ -260,7 +268,7 @@ impl CallGuard {
             ts: jiff::Timestamp::now().to_string(),
             call_id: self.call_id.clone(),
             trace_id: self.trace_id.clone(),
-            tool: "generate_image".to_owned(),
+            tool: self.tool.to_owned(),
             outcome: outcome.to_owned(),
             error_kind: error.map(|kind| kind.as_str().to_owned()),
             duration_ms: elapsed_ms(self.started),
@@ -356,6 +364,18 @@ mod tests {
         let line: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
         assert_eq!(line["outcome"], "error");
         assert_eq!(line["error_kind"], "composer_stuck");
+        assert_eq!(line["tool"], "generate_image");
+    }
+
+    #[test]
+    fn guard_writes_the_tool_it_was_given() {
+        let dir = tempfile::tempdir().unwrap();
+        CallGuard::new("id", &Span::none(), "x", Some(dir.path().into()))
+            .with_tool("generate_image_nanobanana")
+            .finish(None, 1);
+        let text = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
+        let line: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+        assert_eq!(line["tool"], "generate_image_nanobanana");
     }
 
     #[cfg(feature = "otel")]

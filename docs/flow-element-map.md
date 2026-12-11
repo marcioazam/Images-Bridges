@@ -1,0 +1,166 @@
+# Mapa de elementos do Google Flow (NanoBanana)
+
+Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, `asset_item`, `size_item`) e
+`src/flow/download.rs` (`tile_menu`).
+- **Como os elementos são achados:** as estratégias são tentadas na ordem **css → aria**. A primeira que acha vence, vai
+  para `calls.jsonl` (`strategies.<elemento>`) e é logada (`warn` quando não é css).
+- **Teclado:** entra só onde a UI aceita:
+  - Enter **uma** vez no composer como fallback do envio (ADR 0007);
+  - Escape para fechar menus.
+- **Mapa:** UI real, projeto logado, mapeada por CDP sem enviar nada em 2026-12-11 (scripts e capturas na tarefa,
+  [registro](2026-12-11-nanobanana-flow.md)). Decisão: [ADR 0011](decisions/0011-provedor-nanobanana-google-flow.md).
+
+- **css**: seletor ou expressão JS com os helpers do prelúdio:
+  - `visible` (tem caixa e não está oculto);
+  - `text` (texto sem os nomes de ícone `mat-icon`);
+  - `label` (texto sem o 🍌 inicial);
+  - `overlay` (itens visíveis dentro de `.cdk-overlay-pane`);
+  - `icon` (nome do ícone).
+- **aria**: `Accessibility.queryAXTree` (nome exato) ou `getFullAXTree` (nome que contém), depois o centro da caixa do nó.
+  O clique é sempre confiável (`Input.dispatchMouseEvent`).
+- **Clique só no que recebe o ponteiro** (`flow_click` e o `tile_menu`): o clique sai quando três condições valem
+  juntas no centro do elemento. Até lá, o fluxo relê a cada 50 ms dentro do prazo do passo.
+  - `document.elementFromPoint` cai no próprio elemento ou dentro dele.
+  - A opacidade efetiva (o produto com a dos ancestrais) é ≥ 0,99.
+  - Nenhuma animação finita da linha do tempo do documento roda no elemento ou nos ancestrais. Spinners infinitos e a
+    animação ligada ao scroll do `mat-sidenav-container` não contam.
+  - Motivo, medido em 2026-12-11: um menu do Material (menu do bloco, submenu de download, modelos, proporções) perde
+    o clique em três janelas ao abrir.
+    1. ~1–20 ms: o painel aparece opaco e clicável, mas com `_mat-menu-exit` ainda ativa.
+    2. Em seguida, `_mat-menu-enter` o faz crescer a partir de opacidade 0.
+    3. ~25–180 ms: o painel tem `mat-menu-panel-animating` (`pointer-events: none`), e o clique cai no
+       `div.cdk-overlay-pane`.
+  - Na janela 1 o press acerta o item, mas o release cai depois da troca e o menu fecha sem selecionar. Rodada live 2:
+    `o Flow não aceitou a proporção "1:1"`.
+  - Depois de cada download, o toast "O download da imagem foi concluído. Dispensar" (`mat-snack-bar-container`, canto
+    superior direito) cobre por ~5,5 s o "Mais opções" dos blocos da direita. Por isso o `tile_menu` espera até 15 s.
+  - Se o elemento continua coberto ou animando até o fim do prazo, o erro é ``elemento `X` coberto ou em animação no
+    Flow: o clique não chegaria nele`` (`element_not_found`).
+  - Achados pela árvore ARIA não têm esse teste. A árvore só entra depois de 1,2 s, quando o menu já assentou.
+  - O Iniciar geração desabilitado também não recebe o ponteiro, mas o envio tem lógica própria: espera habilitar.
+
+| Elemento | css | aria (role: nomes) | Teclado |
+|---|---|---|---|
+| `composer` | `div.ProseMirror[contenteditable="true"][role="textbox"]`, `[contenteditable="true"][role="textbox"]` | textbox: O que você quer criar?, What do you want to create? | texto por `Input.insertText` |
+| `send` | `button.generate-icon-button[type="submit"]`, `button[aria-label="Iniciar geração"]`, `…"Start generating"` | button: Iniciar geração, Start generating, Generate | Enter uma vez, 2,5 s depois do clique sem sinal |
+| `settings` | `button.settings-trigger-button`, `button[aria-label="Gatilho de configurações"]`, `…"Settings trigger"` | button: Gatilho de configurações, Settings trigger | — |
+| `model_picker` | `button[aria-label="Selecionar família de modelos"]`, `…"Select model family"`; no estado do painel, o botão do overlay cujo texto começa com 🍌 | button: Selecionar família de modelos, Select model family | — |
+| `aspect_picker` | `button.aspect-ratio-menu-trigger`, `button[aria-label^="Proporção:"]`, `…^="Aspect ratio:"` | button contém: Proporção:, Aspect ratio: | — |
+| `add_menu` | `button.add-menu-trigger`, `button[aria-label="Adicionar elementos à caixa de comando"]` | button: Adicionar elementos à caixa de comando, Add elements to the prompt box | — |
+| `upload` | `button.sidebar-upload-btn` (texto "Fazer upload de mídia"); botão visível com ícone `upload` | button contém: Fazer upload, Enviar arquivo, Upload | — |
+| `agent_toggle` | `button.switch[aria-label="Agente do Flow"]`, `button[aria-label="Agente do Flow"]`, `…"Flow agent"` (estado em `aria-pressed`) | button: Agente do Flow, Flow agent | — |
+| `clear_prompt` | `button[aria-label="Apagar comando"]`, `…"Clear prompt"` | button: Apagar comando, Clear prompt | — |
+| `consent_agree` | `mat-dialog-container button[cdkfocusinitial]`; botão do diálogo com texto Concordo / I agree | button: Concordo, I agree | — |
+| `include_in_prompt` | `button.detail-add-to-prompt-btn` visível e habilitado | button contém: Incluir no comando, Include in prompt, Add to prompt | — |
+| `download_item` | item `[role=menuitem]` do overlay com ícone `download` ou texto "download" | menuitem contém: download | Escape fecha |
+| `tile_menu` | no `flow-image-tile` do `img[data-media-id=<id>]`: botão `aria-label` Mais opções / More options ou ícone `more_vert` (aparece no hover) | button: Mais opções, More options | — |
+| rádios do painel (`radio`) | `flow-toggles button[role=radio]` cujo `text` é o rótulo | radio contém: o rótulo | — |
+| `model_item` | `[role=menuitem]` do overlay cujo `label` é o modelo, ou começa com ele mais um espaço | menuitem contém: o modelo | Escape fecha |
+| `aspect_item` | `[role=menuitemradio]` do overlay cujo texto começa com a proporção | menuitemradio contém: a proporção | Escape fecha |
+| `asset_item` | `button.asset-item`, `[role=option]` com o nome único do arquivo | option contém: o nome | — |
+| `download_size` | `[role=menuitem]` do overlay que começa com `1K`, `2K` ou `4K` (original: texto "original") | menuitem contém: o tamanho | Escape fecha |
+
+## Estrutura real e receitas
+
+### Página e login
+
+- O projeto fica em `https://flow.google.com/project/<id>`, uma SPA Angular com overlays `cdk-overlay-pane`.
+- Deslogado, o Flow redireciona para `/about?returnUrl=…` ou para `accounts.google.com`, com o link "Sign in".
+  - O fluxo confere a página por até 25 s.
+  - Erro: `login necessário: rode \`azam-images-bridge login --nanobanana\``.
+- O switch "Agente do Flow" (`aria-pressed="true"`) muda o envio para o agente; o fluxo desliga antes de digitar.
+- Rascunho antigo e chips de referência: "Apagar comando" limpa os dois.
+
+### Painel de configurações (`settings`)
+
+O gatilho mostra o resumo, por exemplo `🍌 Nano Banana 3 crop_16_9 x2`. O painel é ele mesmo um `.cdk-overlay-pane` e só
+fecha pelo gatilho; Escape fecha só os menus.
+
+| Grupo (`flow-toggles[aria-label]`) | Opções (texto dos rádios) | Modelos |
+|---|---|---|
+| Modo | Imagem, Vídeo | todos (o fluxo força Imagem) |
+| Resolução da imagem | 1k, 2k | só Nano Banana 3 |
+| Nível de raciocínio | Baixo, Médio, Alto (a descrição "Rápido e eficiente", "Aprofundamento equilibrado", "Muito detalhado" fica em `aria-description` do `mat-button-toggle`, fora do texto do rádio) | Nano Banana 3 e 2.1 |
+| Quantidade de resultados | x1, x2, x3, x4 | todos |
+
+- **Linha de custo:** "A geração vai usar N créditos" (`a.credit-cost-link`). Hoje o custo é 0; o Flow conta cotas diárias por modelo
+  ([registro](2026-12-11-nanobanana-flow.md#pesquisa)).
+- **Menu de modelos** (`[role=menuitem]`):
+  - 🍌 Nano Banana Pro ("Disponível até 22 de dez.")
+  - 🍌 Nano Banana 2 Lite
+  - 🍌 Nano Banana 2.1
+  - 🍌 Nano Banana 3
+- **Menu de proporções** (`[role=menuitemradio]`, as mesmas 14 em todos os modelos):
+
+| Proporção | Nome na UI |
+|---|---|
+| 8:1 | Banner largo |
+| 4:1 | Panorâmica |
+| 21:9 | Cinema |
+| 16:9 | Widescreen |
+| 3:2 | Foto |
+| 4:3 | TV |
+| 5:4 | Impressão |
+| 1:8 | Arranha-céu |
+| 1:4 | Banner alto |
+| 9:16 | Stories |
+| 2:3 | Pôster |
+| 3:4 | Retrato |
+| 4:5 | Redes sociais |
+| 1:1 | Perfil |
+
+Depois de aplicar, o fluxo relê o painel inteiro (modelo, proporção, cada grupo) e falha com
+`o Flow não aceitou <opção> …` se algum valor não pegou.
+
+### Grade e blocos
+
+- **Grade:** `cdk-virtual-scroll-viewport.tiles-container`, virtualizada, com o mais novo primeiro.
+- **Bloco pronto:** `flow-image-tile` > `img.image[data-media-id]`.
+  - O `alt` é igual para upload e geração: "Bloco mostrando a imagem de um usuário".
+  - Rodapé `button.footer-left[aria-label=<título>]` > `span.footer-title`. Num upload o título é o nome do arquivo.
+  - `src`: `https://flow.google.com/asb/<token>=s512-rw` (miniatura WebP de 512 px).
+- **Bloco pendente:** `flow-image-tile` sem `img`, com `N%` e o comando.
+- **Falha:** o bloco mostra texto como "Falha na geração" ou o Flow abre um `mat-snack-bar-container`. O fluxo devolve
+  `no_image` com esse texto.
+- **Linha de base:** a grade é rolada ao topo e são precisas duas leituras iguais dos ids a 700 ms (até 10 s). O fixture
+  `latetiles` cobre blocos antigos que aparecem tarde.
+
+### Referências (`add_menu` → `upload`)
+
+1. "+" abre o seletor (overlay) com "Fazer upload" e os assets do projeto.
+2. O fluxo intercepta o seletor nativo:
+   - liga `Page.setInterceptFileChooserDialog`;
+   - recebe o evento `Page.fileChooserOpened`;
+   - entrega os arquivos com `DOM.setFileInputFiles`, todos de uma vez.
+3. Na primeira vez da conta aparece o diálogo "Direitos de uso desta imagem"; o fluxo clica em "Concordo".
+4. O asset aparece como "Enviando <nome>" e depois com o nome. O fluxo usa nomes únicos `ref-<n>-<8hex>.<ext>`
+   porque o upload também vira bloco na grade.
+5. Clicar no asset adiciona o chip `flow-image-ingredient-chip` (`aria-busy` vai a `false` quando pronto). Em alguns
+   estados o primeiro clique abre o detalhe, e aí "Incluir no comando" adiciona o chip.
+
+### Download (`tile_menu` → `download_item` → `download_size`)
+
+Fluxo: hover no bloco → "Mais opções" (os botões do bloco aparecem com uma transição de opacidade de ~200 ms) → "Fazer
+o download" → submenu com 3 itens. Cada download mostra o toast "Baixando sua imagem…" e depois "O download da imagem foi
+concluído." por ~5,5 s.
+
+| Item do submenu | Arquivo baixado (2026-12-11) |
+|---|---|
+| "1K Tamanho original (1K)" | JPEG 1024×1024, 262 KB |
+| "2K Aprimorada" | JPEG 2048×2048, 875 KB |
+| "4K Aprimorada" | JPEG 4096×4096, 2,9 MB |
+
+- O download chega por CDP:
+  - `Browser.setDownloadBehavior` grava numa pasta privada da chamada;
+  - o evento `Browser.downloadProgress` sinaliza o fim;
+  - o nome sugerido vira o `title` da saída.
+- Upscale leva cerca de 10 s por imagem; o 4K exige plano Ultra.
+- Sem o menu, o original vem da imagem mostrada com sufixo `=s0`. Medido: JPEG 1024×1024 de 92 KB, que é recomprimido e
+  menor que o do menu. O upscale não tem fallback e falha com ``elemento `tile_menu` não encontrado``.
+
+## Quando o Flow muda
+
+1. `nanobanana_status` com `check_ui: true` diz a estratégia de cada elemento e as opções que a UI oferece agora, sem
+   selecionar nem enviar.
+2. Atualize este mapa, `src/flow/selectors.rs` e `tests/fixtures/fake-flow.html`. Escreva o teste vermelho antes da correção e o
+   verde depois, registrados em `docs/`. Todo elemento novo tem pelo menos duas estratégias.

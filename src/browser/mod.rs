@@ -3,6 +3,7 @@ mod cdp;
 mod process;
 mod xvfb;
 
+pub(crate) use cdp::CdpEvent;
 pub use process::{ensure_private_dir, lock_profile, run_login};
 pub use xvfb::{display_accepts, DEFAULT_SOCKET_DIR};
 
@@ -73,6 +74,12 @@ impl BrowserSession {
 
     pub fn with_steps(mut self, steps: StepRecorder) -> Self {
         self.steps = steps;
+        self
+    }
+
+    /// Loads `url` instead of the ChatGPT one (the NanoBanana provider opens Google Flow).
+    pub fn with_url(mut self, url: &str) -> Self {
+        url.clone_into(&mut self.url);
         self
     }
 
@@ -192,7 +199,7 @@ impl BrowserSession {
             }
             sleep(Duration::from_millis(100)).await;
         }
-        Err("ChatGPT page did not finish loading in time".to_owned())
+        Err("The page did not finish loading in time".to_owned())
     }
 
     pub async fn page_state(&self) -> Result<PageState, String> {

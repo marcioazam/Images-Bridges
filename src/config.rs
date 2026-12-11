@@ -17,6 +17,9 @@ pub const DEFAULT_TIMEOUT_S: u64 = 300;
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 
 const DEFAULT_URL: &str = "https://chatgpt.com/";
+/// Where `login --nanobanana` opens when no project is configured.
+const FLOW_HOME_URL: &str = "https://flow.google.com/";
+const FLOW_PROJECT_PREFIX: &str = "https://flow.google.com/project/";
 const DEFAULT_CHROME: &str = "/usr/bin/google-chrome";
 const DEFAULT_DISPLAY: &str = ":94";
 const DEFAULT_XVFB_WAIT_S: u64 = 10;
@@ -30,6 +33,8 @@ pub struct Config {
     pub display: String,
     /// How long to wait for that display to accept connections (`AZAM_IMAGES_XVFB_WAIT`).
     pub xvfb_wait: Duration,
+    /// Google Flow project of the NanoBanana tools (`AZAM_IMAGES_FLOW_URL`); `None` = unset.
+    pub flow_url: Option<String>,
 }
 
 impl Config {
@@ -41,7 +46,13 @@ impl Config {
                 .map_or_else(|| PathBuf::from(DEFAULT_CHROME), PathBuf::from),
             display: validate_display(env::var("AZAM_IMAGES_DISPLAY").ok().as_deref())?,
             xvfb_wait: validate_xvfb_wait(env::var("AZAM_IMAGES_XVFB_WAIT").ok().as_deref())?,
+            flow_url: validate_flow_url(env::var("AZAM_IMAGES_FLOW_URL").ok().as_deref())?,
         })
+    }
+
+    /// The configured Flow project, else the Flow home (sign-in works from either).
+    pub fn flow_login_url(&self) -> &str {
+        self.flow_url.as_deref().unwrap_or(FLOW_HOME_URL)
     }
 }
 
@@ -68,6 +79,15 @@ impl Paths {
         let user_home = env::var_os("HOME").map(PathBuf::from);
         resolve_home(env::var_os("AZAM_IMAGES_HOME"), user_home.as_deref())
             .map(|home| Self::from_home(&home))
+    }
+
+    /// Own profile and lock of the NanoBanana (Google Flow) provider; same home and `out/`.
+    pub fn flow(&self) -> Self {
+        Self {
+            chrome_profile: self.home.join("flow-profile"),
+            lock_file: self.home.join("flow-profile.lock"),
+            ..self.clone()
+        }
     }
 }
 
@@ -113,6 +133,29 @@ pub fn validate_url(value: Option<&str>) -> Result<String, String> {
             Ok(port) if port > 0 => Ok(url.to_owned()),
             _ => Err(bad()),
         };
+    }
+    Err(bad())
+}
+
+/// Unset or empty gives `None`. When set, only `https://flow.google.com/project/<id>` or a
+/// `http://127.0.0.1:<port>` fixture is accepted.
+pub fn validate_flow_url(value: Option<&str>) -> Result<Option<String>, String> {
+    let Some(url) = value.filter(|url| !url.is_empty()) else {
+        return Ok(None);
+    };
+    let bad = || format!("AZAM_IMAGES_FLOW_URL not allowed: {url}");
+    if let Some(id) = url.strip_prefix(FLOW_PROJECT_PREFIX) {
+        let id = id.strip_suffix('/').unwrap_or(id);
+        let valid = (1..=64).contains(&id.len())
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        return if valid {
+            Ok(Some(url.to_owned()))
+        } else {
+            Err(bad())
+        };
+    }
+    if url.starts_with("http://127.0.0.1:") {
+        return validate_url(Some(url)).map(Some).map_err(|_| bad());
     }
     Err(bad())
 }
@@ -216,6 +259,51 @@ mod tests {
         assert_eq!(paths.chrome_profile, PathBuf::from("/h/chrome-profile"));
         assert_eq!(paths.lock_file, PathBuf::from("/h/profile.lock"));
         assert_eq!(paths.out_dir, PathBuf::from("/h/out"));
+        let flow = paths.flow();
+        assert_eq!(flow.chrome_profile, PathBuf::from("/h/flow-profile"));
+        assert_eq!(flow.lock_file, PathBuf::from("/h/flow-profile.lock"));
+        assert_eq!((flow.home, flow.out_dir), (paths.home, paths.out_dir));
+    }
+
+    #[test]
+    fn flow_url_accepts_only_a_project_or_the_fixture() {
+        assert_eq!(validate_flow_url(None).unwrap(), None);
+        assert_eq!(validate_flow_url(Some("")).unwrap(), None);
+        for good in [
+            "https://flow.google.com/project/00000000-0000-4000-8000-000000000000",
+            "https://flow.google.com/project/abc/",
+            "http://127.0.0.1:8080/flow?mode=ok",
+        ] {
+            assert_eq!(
+                validate_flow_url(Some(good)).unwrap().as_deref(),
+                Some(good)
+            );
+        }
+        for bad in [
+            "https://flow.google.com/",
+            "https://flow.google.com/project/",
+            "https://flow.google.com/project/a/b",
+            "https://flow.google.com/project/a?x=1",
+            "https://flow.google.com.evil.com/project/a",
+            "http://flow.google.com/project/a",
+            "http://127.0.0.1:0/flow",
+            "https://labs.google/fx/tools/flow",
+        ] {
+            assert!(
+                validate_flow_url(Some(bad)).is_err(),
+                "{bad} must be rejected"
+            );
+        }
+        let mut config = Config {
+            chatgpt_url: DEFAULT_URL.to_owned(),
+            browser_executable: PathBuf::from(DEFAULT_CHROME),
+            display: DEFAULT_DISPLAY.to_owned(),
+            xvfb_wait: Duration::from_secs(1),
+            flow_url: None,
+        };
+        assert_eq!(config.flow_login_url(), "https://flow.google.com/");
+        config.flow_url = Some("https://flow.google.com/project/p".to_owned());
+        assert_eq!(config.flow_login_url(), "https://flow.google.com/project/p");
     }
 
     #[test]

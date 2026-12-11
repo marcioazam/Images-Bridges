@@ -20,11 +20,35 @@ Rode no desktop, com o `DISPLAY` do usuário: abre o Chrome com o perfil dedicad
 ("sessão gravada no perfil dedicado"). O servidor usa o Xvfb `:94`, nunca o desktop. Repita quando aparecer
 `login_required`.
 
+NanoBanana (Google Flow):
+
+```bash
+AZAM_IMAGES_FLOW_URL=https://flow.google.com/project/<id> azam-images-bridge login --nanobanana
+```
+
+Abre o Chrome do perfil `flow-profile/` no projeto (sem a variável, em `https://flow.google.com/`). Entre na conta
+Google, confira que o projeto abre e feche a janela. O erro `login necessário: rode \`azam-images-bridge login
+--nanobanana\`` pede este passo.
+
 ## Registro no nycode
 
-Entrada `azam-images-bridge` em `~/.nycode/agent/mcp.json` (exemplo no [README](../README.md#instalação)) e a skill
-`~/.nycode/agent/skills/azam-images/SKILL.md` (quando usar, opções, diagnóstico). `timeout: 600` cobre o teto de 480 s
-da tool; o progresso a cada 10 s rearma o timeout do nycode.
+Entrada `azam-images-bridge` em `~/.nycode/agent/mcp.json` (exemplo no [README](../README.md#instalação)), com
+`exposure: "deferred"`.
+
+Peças do harness:
+
+| Peça | Caminho | Papel |
+|---|---|---|
+| Skill | `~/.nycode/agent/skills/azam-images/SKILL.md` | quando usar, escolha do provedor, opções, limites e cotas, diagnóstico |
+| Referência de prompt | `~/.nycode/agent/skills/azam-images/references/prompting.md` | templates por uso e self-check, lida sob demanda |
+| Agente | `~/.nycode/agent/agents/image-prompt-engineer.md` | escreve e revisa o prompt e os argumentos; nunca gera |
+| Template | `~/.nycode/agent/prompts/nanobanana.md` | `/nanobanana <ideia>`: uma geração guiada pela skill |
+
+- `timeout: 600` cobre o teto de 480 s da tool. O progresso a cada 10 s rearma o timeout do nycode.
+- O NanoBanana precisa de `"AZAM_IMAGES_FLOW_URL": "https://flow.google.com/project/<id>"` no `env` da entrada. Sem
+  ela, as tools do Flow respondem `validation` e o GPT segue normal.
+- Os prompts MCP aparecem no nycode como `/mcp__azam-images-bridge__nanobanana_image` (e `__nanobanana_edit`,
+  `__chatgpt_image`).
 
 ## Atualização
 
@@ -36,16 +60,19 @@ da tool; o progresso a cada 10 s rearma o timeout do nycode.
 
 - **Versão anterior:** copie o binário guardado (`.prev`, ou `azam-images-bridge.v0.1.0` para a tag `v0.1.0`) sobre
   `bin/azam-images-bridge`. Se a versão mudou a entrada do nycode, restaure o backup do `mcp.json`
-  (`~/.nycode/agent/mcp.json.bak-2026-11-25-sota` para a versão SOTA) e remova ou restaure
-  `~/.nycode/agent/skills/azam-images/`.
+  (`~/.nycode/agent/mcp.json.bak-2026-12-11-nanobanana` para a versão com o NanoBanana,
+  `~/.nycode/agent/mcp.json.bak-2026-11-25-sota` para a versão SOTA) e remova ou restaure
+  `~/.nycode/agent/skills/azam-images/`, `agents/image-prompt-engineer.md` e `prompts/nanobanana.md`.
 - **Total:** remova a entrada do `mcp.json`; `systemctl --user disable --now azam-images-bridge-xvfb.service` e apague
   a unit em `~/.config/systemd/user/`; apague `~/.local/share/azam-images-bridge/` (perfil logado e imagens) e
   `~/.local/state/azam-images-bridge/` (logs e artefatos).
 
 ## Diagnóstico
 
-1. `bridge_status` (sem efeitos): Xvfb ativo, perfil, lock, login conhecido, última chamada.
-2. `bridge_status` com `check_ui: true`: abre a home e diz a estratégia de cada elemento, sem clicar nem enviar.
+1. `bridge_status` / `nanobanana_status` (sem efeitos): Xvfb ativo, perfil, lock, login conhecido, última chamada do
+   provedor (o NanoBanana também diz se `AZAM_IMAGES_FLOW_URL` está configurada).
+2. Com `check_ui: true`: abre a home do ChatGPT ou o projeto do Flow e diz a estratégia de cada elemento, sem clicar
+   em enviar; no Flow também lê modelos, proporções, grupos e créditos do painel.
 3. `azam-images-bridge report --since 24h` (ou `--json`): ok/erro, erros por tipo, p50/p95 por passo, estratégias.
 4. O erro devolvido cita `call_id` e, quando há, a pasta `artifacts/<call_id>/` com `screenshot.png`, DOM,
    `elements.json` e console.
@@ -68,7 +95,13 @@ da tool; o progresso a cada 10 s rearma o timeout do nycode.
 | `no_image` | o ChatGPT respondeu com texto (recusa, limite de uso) | ler a resposta no `chat_url`; ajustar o prompt |
 | `download_invalid` | os bytes baixados não são PNG/JPEG/WebP | artefatos; reportar |
 | `cancelled` | o cliente cancelou ou o processo recebeu SIGTERM | nada; o lock foi solto |
-| `internal` | estado inesperado (pílula sumiu, conversa não abriu) | artefatos; abrir issue com `call_id` |
+| `internal` | estado inesperado (pílula sumiu, conversa não abriu; no Flow, `o Flow não aceitou <opção>`: o painel não ficou com o valor pedido) | artefatos; no Flow, `nanobanana_status` com `check_ui`; abrir issue com `call_id` |
+
+No NanoBanana os mesmos tipos valem, com estas diferenças: `login_required` pede `login --nanobanana`; `no_image`
+traz o texto de falha do bloco ou do snackbar do Flow (filtro de segurança, cota diária; falha bloqueada não conta na
+cota); `element_not_found` com ``elemento `tile_menu` `` num `download` 2k/4k quer dizer que o menu do bloco mudou
+(o original ainda baixa pela imagem mostrada); `validation` com `AZAM_IMAGES_FLOW_URL` quer dizer que a entrada do
+`mcp.json` não tem o projeto.
 
 ## Quando o chatgpt.com muda
 
@@ -82,9 +115,12 @@ da tool; o progresso a cada 10 s rearma o timeout do nycode.
 5. Gate, PR e `scripts/install.sh`. Uma geração real de confirmação só com decisão do dono
    ([ADR-0009](decisions/0009-risco-tos-aceito-uso-sob-demanda.md)).
 
+Para o Flow, o procedimento é o de [flow-element-map.md](flow-element-map.md#quando-o-flow-muda).
+
 ## Dados e privacidade
 
-O perfil guarda os cookies da conta; `out/` guarda as imagens; os artefatos guardam o DOM da conversa. Tudo é privado
+O perfil guarda os cookies da conta (`chrome-profile/` do ChatGPT, `flow-profile/` do Google); `out/` guarda as
+imagens; os artefatos guardam o DOM da conversa ou do projeto. Tudo é privado
 do usuário (0700/0600), com retenção de 50 pastas de artefatos e 14 arquivos de log diário. `calls.jsonl` cresce sem
 rotação: apague linhas antigas quando quiser (o `report` ignora linhas inválidas). Antes de anexar evidência a uma
 issue ou a `docs/evidence/`, remova prompt, IDs de conversa e qualquer token.

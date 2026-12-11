@@ -7,7 +7,9 @@ mod locate;
 mod options;
 pub(crate) mod selectors;
 
+pub(crate) use compose::composer_holds;
 pub use download::SavedImage;
+pub(crate) use download::{copy_to_output, save_all};
 pub use options::{allowed_roots, validate as validate_options, ImageOptions, RawOptions};
 
 pub const LOGIN_REQUIRED: &str = "login necessário: rode `azam-images-bridge login`";

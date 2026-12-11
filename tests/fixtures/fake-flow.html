@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Fake Flow</title>
+<!-- Imitates the Google Flow project page mapped on 2026-12-11 (docs/flow-element-map.md).
+     Modes (query `mode`, comma-separated): ok, logged_out, agent, video, dirty, detail, fail,
+     partial, snackfail, ignoreclick, deaf, nomenu, nocss, slow, latetiles; `delay` (ms) sets the
+     generation length. Every accepted send fetches `/__sent?d=<settings json>` once. -->
+<style>
+  body { font-family: sans-serif; margin: 0; }
+  cdk-virtual-scroll-viewport { display: block; height: 420px; overflow: auto; padding: 8px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 8px; }
+  flow-image-tile { display: block; width: 150px; min-height: 150px; border: 1px solid #aaa; position: relative; }
+  flow-image-tile img { width: 150px; height: 150px; display: block; }
+  .hotbar { position: absolute; top: 2px; right: 2px; }
+  .bar { position: fixed; left: 40px; right: 40px; bottom: 20px; border: 1px solid #888; padding: 8px; display: flex; gap: 6px; align-items: center; background: #fff; }
+  [role="textbox"] { flex: 1; min-height: 28px; outline: 1px solid #ccc; }
+  .cdk-overlay-pane { position: fixed; background: #fff; border: 1px solid #555; padding: 6px; display: flex; flex-direction: column; gap: 4px; z-index: 10; }
+  .mat-menu-panel-animating { pointer-events: none; }
+  @keyframes menu-exit { to { opacity: 0; } }
+  @keyframes menu-enter { from { opacity: 0; transform: scale(0.8); } }
+  .menu-exit { animation: menu-exit 100ms 50ms linear forwards; }
+  .menu-enter { animation: menu-enter 120ms cubic-bezier(0, 0, 0.2, 1); }
+  #settings { left: 380px; bottom: 90px; width: 320px; }
+  #modelmenu, #aspectmenu { left: 720px; bottom: 90px; width: 260px; }
+  #picker { left: 40px; bottom: 90px; width: 300px; }
+  #tilemenu, #dlmenu { width: 220px; }
+  mat-dialog-container { position: fixed; left: 300px; top: 100px; background: #fff; border: 2px solid #000; padding: 12px; z-index: 20; display: block; }
+  mat-snack-bar-container { position: fixed; left: 300px; top: 20px; background: #333; color: #fff; padding: 8px; display: block; }
+  mat-snack-bar-container.toast { left: 0; right: 0; top: 0; height: 56px; z-index: 30; }
+  flow-image-ingredient-chip { display: inline-block; }
+  [hidden] { display: none !important; }
+</style></head>
+<body>
+<div id="about" hidden><h1>Flow</h1><a href="https://accounts.google.com/ServiceLogin" aria-label="Sign in">Sign in</a></div>
+<div id="app">
+  <cdk-virtual-scroll-viewport class="cdk-virtual-scroll-viewport tiles-container"><div class="grid" id="grid"></div></cdk-virtual-scroll-viewport>
+  <div class="bar" id="bar">
+    <button type="button" id="add" class="add-menu-trigger" aria-label="Adicionar elementos à caixa de comando"><mat-icon>add</mat-icon></button>
+    <span id="chips"></span>
+    <div class="ProseMirror" contenteditable="true" role="textbox" aria-label="O que você quer criar?" id="composer"></div>
+    <span class="top-right-actions"><button type="button" id="clear" aria-label="Apagar comando"><mat-icon class="clear-icon">close</mat-icon></button></span>
+    <button type="button" id="agent" class="switch" aria-label="Agente do Flow" aria-pressed="false">Agente</button>
+    <button type="button" id="trigger" class="settings-trigger-button" aria-label="Gatilho de configurações"></button>
+    <button type="submit" id="send" class="generate-icon-button" aria-label="Iniciar geração" disabled><mat-icon>arrow_forward</mat-icon></button>
+  </div>
+</div>
+<div id="settings" class="cdk-overlay-pane" hidden>
+  <flow-toggles aria-label="Modo"><button role="radio" data-v="image"><mat-icon>image</mat-icon>Imagem</button><button role="radio" data-v="video"><mat-icon>videocam</mat-icon>Vídeo</button></flow-toggles>
+  <button type="button" id="aspect" class="aspect-ratio-menu-trigger" aria-haspopup="menu"></button>
+  <button type="button" id="model" aria-haspopup="menu" aria-label="Selecionar família de modelos"></button>
+  <flow-toggles aria-label="Resolução da imagem" id="res"><button role="radio">1k</button><button role="radio">2k</button></flow-toggles>
+  <!-- Real DOM (2026-12-11): the description is an aria-description on the mat-button-toggle
+       wrapper (shown as a tooltip), never text inside the radio. -->
+  <flow-toggles aria-label="Nível de raciocínio" id="think"><mat-button-toggle role="presentation" aria-description="Rápido e eficiente"><button role="radio">Baixo</button></mat-button-toggle><mat-button-toggle role="presentation" aria-description="Aprofundamento equilibrado"><button role="radio">Médio</button></mat-button-toggle><mat-button-toggle role="presentation" aria-description="Muito detalhado"><button role="radio">Alto</button></mat-button-toggle></flow-toggles>
+  <flow-toggles aria-label="Quantidade de resultados" id="qty"><button role="radio">x1</button><button role="radio">x2</button><button role="radio">x3</button><button role="radio">x4</button></flow-toggles>
+  <div>A geração vai usar <a class="credit-cost-link" href="#">0 créditos</a></div>
+</div>
+<div id="modelmenu" class="cdk-overlay-pane" hidden><div role="menu" class="flow-model-picker-panel" id="models"></div></div>
+<div id="aspectmenu" class="cdk-overlay-pane" hidden><div role="menu" class="aspect-ratio-menu-panel" id="aspects"></div></div>
+<div id="picker" class="cdk-overlay-pane" hidden>
+  <button type="button" class="sidebar-upload-btn" id="upload"><mat-icon>upload</mat-icon><span class="sidebar-footer-btn-text">Fazer upload de mídia</span></button>
+  <div id="assets" role="listbox"></div>
+  <div id="detail" hidden><button type="button" class="detail-add-to-prompt-btn" id="include">Incluir no comando</button></div>
+</div>
+<div id="tilemenu" class="cdk-overlay-pane" hidden><div role="menu"><button role="menuitem" id="dlitem"><mat-icon>download</mat-icon>Fazer o download</button><button role="menuitem"><mat-icon>favorite</mat-icon>Favorito</button></div></div>
+<div id="dlmenu" class="cdk-overlay-pane" hidden><div role="menu" id="sizes"></div></div>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const modes = (q.get('mode') || 'ok').split(',');
+  const has = (name) => modes.includes(name);
+  const $ = (id) => document.getElementById(id);
+  const icon = (name) => `<mat-icon>${name}</mat-icon>`;
+  const uuid = () => crypto.randomUUID();
+  const MODELS = ['Nano Banana Pro', 'Nano Banana 2 Lite', 'Nano Banana 2.1', 'Nano Banana 3'];
+  const RATIOS = [['8:1', 'Banner largo'], ['4:1', 'Panorâmica'], ['21:9', 'Cinema'], ['16:9', 'Widescreen'], ['3:2', 'Foto'], ['4:3', 'TV'], ['5:4', 'Impressão'], ['1:8', 'Arranha-céu'], ['1:4', 'Banner alto'], ['9:16', 'Stories'], ['2:3', 'Pôster'], ['3:4', 'Retrato'], ['4:5', 'Redes sociais'], ['1:1', 'Perfil']];
+  const state = { model: 'Nano Banana 3', ratio: '16:9', mode: 'image', res: '2k', think: 'Alto', qty: 'x2', consented: false, sent: 0 };
+  window.__flow = state;
+
+  if (has('logged_out')) {
+    history.replaceState(null, '', '/about?returnUrl=%2Fproject%2Fx');
+    $('app').remove();
+    $('about').hidden = false;
+    return;
+  }
+  if (has('agent')) $('agent').setAttribute('aria-pressed', 'true');
+  if (has('video')) state.mode = 'video';
+  if (has('dirty')) $('composer').textContent = 'texto antigo';
+  if (has('nocss')) {
+    // Css misses: no classes and no aria-label; the accessible name comes from aria-labelledby.
+    for (const [id, name] of [['send', 'Iniciar geração'], ['trigger', 'Gatilho de configurações'], ['add', 'Adicionar elementos à caixa de comando'], ['model', 'Selecionar família de modelos']]) {
+      const el = $(id); el.removeAttribute('class'); el.removeAttribute('aria-label');
+      const span = document.createElement('span');
+      span.id = `lbl-${id}`; span.hidden = true; span.textContent = name;
+      document.body.append(span);
+      el.setAttribute('aria-labelledby', span.id);
+    }
+    $('send').type = 'button';
+  }
+
+  const radios = (group) => [...group.querySelectorAll('button[role=radio]')];
+  const text = (el) => { const c = el.cloneNode(true); c.querySelectorAll('mat-icon').forEach((i) => i.remove()); return c.textContent.trim(); };
+  function render() {
+    $('trigger').innerHTML = `🍌 ${state.model} ${icon('crop_16_9')} ${state.qty}`;
+    $('model').innerHTML = `🍌 ${state.model} ${icon('arrow_drop_down')}`;
+    $('aspect').setAttribute('aria-label', `Proporção: ${state.ratio}`);
+    $('aspect').innerHTML = `${state.ratio} ${icon('arrow_drop_down')}`;
+    $('res').hidden = state.model !== 'Nano Banana 3';
+    $('think').hidden = !['Nano Banana 3', 'Nano Banana 2.1'].includes(state.model);
+    for (const [group, value] of [[document.querySelector('flow-toggles[aria-label=Modo]'), state.mode === 'image' ? 'Imagem' : 'Vídeo'], [$('res'), state.res], [$('think'), state.think], [$('qty'), state.qty]]) {
+      for (const b of radios(group)) b.setAttribute('aria-checked', String(text(b) === value));
+    }
+    const empty = !$('composer').textContent.trim();
+    $('send').disabled = empty;
+  }
+  render();
+
+  for (const group of document.querySelectorAll('flow-toggles')) {
+    for (const b of radios(group)) b.addEventListener('click', () => {
+      const value = text(b);
+      if (group.id === 'res') state.res = value;
+      else if (group.id === 'think') state.think = value;
+      else if (group.id === 'qty') state.qty = value;
+      else state.mode = value === 'Imagem' ? 'image' : 'video';
+      render();
+    });
+  }
+  const closeMenus = () => { for (const id of ['modelmenu', 'aspectmenu', 'tilemenu', 'dlmenu']) $(id).hidden = true; };
+  // Material menus as measured on the real Flow (2026-12-11, docs/flow-element-map.md): the panel
+  // first renders opaque and hit-testable while Material's exit animation is still set (~1–20 ms),
+  // then the enter animation scales it in from opacity 0 and the panel ignores the pointer until
+  // it ends (~25–160 ms). A press in the first two windows is lost: its release lands after the
+  // switch, as on the real page.
+  const openMenu = (id) => {
+    const panel = $(id).firstElementChild;
+    panel.classList.remove('menu-enter', 'mat-menu-panel-animating');
+    panel.classList.add('menu-exit');
+    $(id).hidden = false;
+    setTimeout(() => panel.classList.replace('menu-exit', 'menu-enter'), 30);
+  };
+  for (const id of ['modelmenu', 'aspectmenu', 'tilemenu', 'dlmenu']) {
+    const panel = $(id).firstElementChild;
+    panel.addEventListener('animationstart', (event) => { if (event.animationName === 'menu-enter') panel.classList.add('mat-menu-panel-animating'); });
+    panel.addEventListener('animationend', (event) => { if (event.animationName === 'menu-enter') panel.classList.remove('menu-enter', 'mat-menu-panel-animating'); });
+  }
+  let lostPress = false;
+  document.addEventListener('mousedown', (event) => {
+    const panel = event.target.closest?.('[role=menu]');
+    lostPress = !!panel && (panel.classList.contains('menu-exit') || Number(getComputedStyle(panel).opacity) < 0.99);
+  }, true);
+  document.addEventListener('click', (event) => { if (lostPress) { lostPress = false; event.stopPropagation(); } }, true);
+  // The trigger toggles the popover; Escape only closes menus (as in Flow).
+  $('trigger').addEventListener('click', () => { closeMenus(); $('settings').hidden = !$('settings').hidden; });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { closeMenus(); $('picker').hidden = true; }
+  });
+  $('model').addEventListener('click', () => {
+    $('models').innerHTML = MODELS.map((m) => `<button role="menuitem">🍌 ${m}${m.endsWith('Pro') ? ' <span>Disponível até 22 de dez.</span>' : ''}</button>`).join('');
+    for (const [i, b] of [...$('models').children].entries()) b.addEventListener('click', () => { state.model = MODELS[i]; closeMenus(); render(); });
+    openMenu('modelmenu');
+  });
+  $('aspect').addEventListener('click', () => {
+    $('aspects').innerHTML = RATIOS.map(([r, n]) => `<button role="menuitemradio" aria-checked="${r === state.ratio}">${r} ${n}</button>`).join('');
+    for (const [i, b] of [...$('aspects').children].entries()) b.addEventListener('click', () => { state.ratio = RATIOS[i][0]; closeMenus(); render(); });
+    openMenu('aspectmenu');
+  });
+  $('agent').addEventListener('click', () => $('agent').setAttribute('aria-pressed', String($('agent').getAttribute('aria-pressed') !== 'true')));
+  $('composer').addEventListener('input', render);
+  $('clear').addEventListener('click', () => { $('composer').textContent = ''; $('chips').innerHTML = ''; render(); });
+
+  // Grid: old tiles show up late (the baseline must wait for them).
+  function tile(id, title, src) {
+    const el = document.createElement('flow-image-tile');
+    el.innerHTML = `<img alt="Bloco mostrando a imagem de um usuário" class="image" data-media-id="${id}" src="${src}">` +
+      (has('nomenu') ? '' : `<span class="hotbar"><button type="button" aria-label="Mais opções" aria-haspopup="menu">${icon('more_vert')}</button></span>`) +
+      `<button type="button" class="footer-left" aria-label="${title}">${icon('image')}<span class="footer-title">${title}</span></button>`;
+    el.querySelector('[aria-label="Mais opções"]')?.addEventListener('click', (event) => {
+      const r = event.currentTarget.getBoundingClientRect();
+      Object.assign($('tilemenu').style, { left: `${r.left}px`, top: `${r.bottom}px` });
+      openMenu('tilemenu');
+      $('tilemenu').dataset.id = id;
+      $('tilemenu').dataset.title = title;
+    });
+    return el;
+  }
+  const oldTiles = () => { for (const n of [1, 2]) $('grid').append(tile(`old-${n}`, `Imagem antiga ${n}`, `/flow-img/old-${n}.png`)); };
+  if (has('latetiles')) setTimeout(oldTiles, 500); else oldTiles();
+
+  $('dlitem').addEventListener('click', () => {
+    const r = $('dlitem').getBoundingClientRect();
+    Object.assign($('dlmenu').style, { left: `${r.right}px`, top: `${r.top}px` });
+    $('sizes').innerHTML = ['1K Tamanho original (1K)', '2K Aprimorada', '4K Aprimorada'].map((t) => `<button role="menuitem">${t}</button>`).join('');
+    for (const b of $('sizes').children) b.addEventListener('click', () => {
+      const size = b.textContent.slice(0, 2);
+      const { id, title } = $('tilemenu').dataset;
+      closeMenus();
+      setTimeout(() => {
+        const a = document.createElement('a');
+        a.href = `/flow-dl/${id}-${size}.png`;
+        a.download = `${title.replace(/\s+/g, '_')}_${id.slice(0, 8)}.png`;
+        document.body.append(a); a.click(); a.remove();
+        toast('O download da imagem foi concluído.');
+      }, size === '1K' ? 50 : 600);
+    });
+    openMenu('dlmenu');
+  });
+  // The real download toast covers the top-right tiles' menu buttons for ~5.5 s; this one
+  // covers the whole first row for 1.5 s.
+  function toast(message) {
+    const bar = document.createElement('mat-snack-bar-container');
+    bar.className = 'toast';
+    bar.innerHTML = `${icon('check_circle')} ${message} <button type="button">Dispensar</button>`;
+    document.body.append(bar);
+    setTimeout(() => bar.remove(), 1500);
+  }
+
+  // References: picker, native chooser, one-time rights dialog, "Enviando" then ready.
+  $('add').addEventListener('click', () => { $('picker').hidden = false; $('detail').hidden = true; });
+  $('upload').addEventListener('click', () => {
+    const input = document.createElement('input');
+    input.type = 'file'; input.multiple = true; input.accept = 'image/*'; input.hidden = true;
+    document.body.append(input);
+    input.addEventListener('change', () => {
+      input.remove();
+      const files = [...input.files].map((f) => f.name);
+      const start = () => {
+        for (const name of files) {
+          const item = document.createElement('button');
+          item.type = 'button'; item.className = 'asset-item'; item.setAttribute('role', 'option');
+          item.textContent = `Enviando ${name}`;
+          $('assets').prepend(item);
+          setTimeout(() => {
+            item.textContent = name;
+            $('grid').prepend(tile(uuid(), name, `/flow-img/${name}`));
+          }, 1200);
+          let opened = false;
+          item.addEventListener('click', () => {
+            if (has('detail') && !opened) { opened = true; $('detail').hidden = false; $('include').onclick = () => addChip(name); return; }
+            addChip(name);
+          });
+        }
+      };
+      if (state.consented) start();
+      else {
+        const dialog = document.createElement('mat-dialog-container');
+        dialog.innerHTML = '<h2>Direitos de uso desta imagem</h2><button type="button">Cancelar</button><button type="button" cdkfocusinitial>Concordo</button>';
+        dialog.querySelector('[cdkfocusinitial]').addEventListener('click', () => { state.consented = true; dialog.remove(); start(); });
+        document.body.append(dialog);
+      }
+    });
+    input.click();
+  });
+  function addChip(name) {
+    const chip = document.createElement('flow-image-ingredient-chip');
+    chip.innerHTML = `<button type="button" class="chip-container" aria-label="Elemento" aria-busy="true">${name}</button>`;
+    $('chips').append(chip);
+    $('picker').hidden = true;
+    setTimeout(() => chip.firstChild.setAttribute('aria-busy', 'false'), 400);
+  }
+
+  // Send: exactly one `/__sent` per accepted send, pending tiles at N%, then images.
+  const delay = Number(q.get('delay')) || (has('slow') ? 12000 : 1500);
+  function send() {
+    const prompt = $('composer').textContent.trim();
+    if (!prompt) return;
+    state.sent += 1;
+    fetch('/__sent?d=' + encodeURIComponent(JSON.stringify({ prompt, model: state.model, ratio: state.ratio, res: state.res, think: state.think, qty: state.qty, mode: state.mode, agent: $('agent').getAttribute('aria-pressed'), chips: $('chips').children.length })), { keepalive: true }).catch(() => {});
+    $('composer').textContent = ''; $('chips').innerHTML = ''; render();
+    if (has('snackfail')) {
+      const bar = document.createElement('mat-snack-bar-container');
+      bar.textContent = 'Não foi possível gerar a imagem. Tente de novo.';
+      document.body.append(bar);
+      return;
+    }
+    const count = Number(state.qty.slice(1));
+    for (let n = 0; n < count; n += 1) {
+      const pending = document.createElement('flow-image-tile');
+      pending.innerHTML = `${icon('image')} <span class="pct">0%</span> ${prompt}`;
+      $('grid').prepend(pending);
+      let pct = 0;
+      const timer = setInterval(() => { pct = Math.min(99, pct + 20); pending.querySelector('.pct').textContent = `${pct}%`; }, delay / 5);
+      setTimeout(() => {
+        clearInterval(timer);
+        if (has('fail') || (has('partial') && n === 1)) { pending.innerHTML = `${icon('warning')} Falha na geração. Tente outro comando.`; return; }
+        const id = uuid();
+        pending.replaceWith(tile(id, `Gerada ${n + 1}`, `/flow-img/${id}.png`));
+      }, delay + n * 200);
+    }
+  }
+  if (!has('deaf') && !has('ignoreclick')) $('send').addEventListener('click', send);
+  if (!has('deaf')) $('composer').addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(); } });
+})();
+</script>
+</body></html>
