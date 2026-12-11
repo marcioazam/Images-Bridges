@@ -46,6 +46,11 @@ textos de erro com prefixo estável), os subcomandos e as variáveis `AZAM_IMAGE
 - Prompts longos (várias linhas) não eram enviados: o clique no Send caía no texto e a pílula `Create image` era
   apagada (#1).
 
+### Security
+
+- `serde_json` 1.0.154 → 1.0.157 (`Cargo.lock`), contra RUSTSEC-2026-0649, RUSTSEC-2026-0650 e RUSTSEC-2026-0659.
+  O estágio `security` do gate falhava por eles.
+
 ## [0.1.0] - 2026-11-25
 
 ### Added
