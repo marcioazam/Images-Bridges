@@ -182,15 +182,56 @@ Lacunas:
     `Cargo.lock` desta branch é igual ao da `main`, então a `main` também estava vermelha.
   - **Alcance.** O código não usa `RawValue` (0649). O JSON que o bridge lê vem do cliente MCP e do Chrome pelo CDP,
     os dois locais (0650 e 0659).
-  - **Correção em PR separado.** `fix(deps): serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659)`, na branch
-    `fix/deps-serde-json-advisories`, entra na `main` antes desta feature. Ele muda só o `Cargo.lock` (2 linhas) e o
-    CHANGELOG (`Security`). Assim, reverter um dos dois PRs não desfaz o outro.
+  - **Correção no mesmo PR, num commit próprio.** `fix(deps): serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659)`
+    muda só o `Cargo.lock` (2 linhas) e o CHANGELOG (`Security`).
+    - **Plano inicial:** um PR separado, na branch `fix/deps-serde-json-advisories`, que entraria na `main` antes da
+      feature. Assim, reverter um dos dois não desfaria o outro.
+    - **Por que mudou:** cada gate completo leva uns 15 min e morre num OOM global da máquina (S8). Com o ruleset
+      `strict`, a feature precisaria de outro gate local depois do merge da correção, então seriam dois gates. Com
+      tudo no mesmo PR, é um gate só.
+    - **Custo:** o squash junta tudo num commit da `main`. Para reverter só a correção, é preciso desfazer duas
+      linhas do `Cargo.lock`.
+    - A branch do plano inicial nunca foi publicada e é removida.
   - **Verificação no worktree do PR.**
     - `cargo deny --locked check`: saída 0 ("advisories ok, bans ok, licenses ok, sources ok").
     - `osv-scanner scan source -L Cargo.lock`: só acusa o RUSTSEC-2026-0543 do `chrono`, exceção aceita em 2026-11-25
       no `deny.toml`.
   - **Ficam como alerta**, sem falhar o gate: `serde`, `serde_core` e `serde_derive` 1.0.229 e o
     `pin-project-lite`, marcados como *yanked*.
+- **S8 (gate, 2026-12-11).** As duas tentativas do gate do PR de dependências (head `992498f`) morreram no estágio
+  `coverage` por falta de memória na máquina, não por defeito do código. Uma aos 339 s e outra aos 346 s; o
+  `git-deliver` registrou `rc=-15` nas duas.
+  - **Evidência (`journalctl -k` e `--user`).**
+    - Houve OOM global às 03:22:15–17 e às 03:37:49. As vítimas foram o `sccache`, o Chrome do teste (num scope
+      `app-com.google.Chrome-*` próprio) e o `cargo`.
+    - O scope do gate terminou com `oom-kill`. A `OOMPolicy=stop` do systemd então encerra o resto do scope com
+      SIGTERM, daí o -15.
+    - Entre 03:39 e 03:41 houve mais 14 mortes por OOM: o `sccache` em laço de reinício, renderizadores do Brave
+      e o `chrome-headless` de outra sessão.
+  - **Por que o gate morre primeiro.** O wrapper `~/.local/lib/build-slice/bin/cargo` põe `oom_score_adj` = 500
+    em todo build, e os filhos herdam. É a política do dono: builds morrem antes de renderizadores (300) e apps
+    (100). Os testes do gate (o binário e o Chrome) herdam esse valor. Num OOM global, o kernel escolhe um processo
+    do gate mesmo que ele seja pequeno e não seja a causa. A política não foi alterada.
+  - **Quem ocupava a memória.** Outras cargas da máquina: 25 a 28 de 30 GiB de RAM e a swap (31 GiB) esgotada.
+    - Um benchmark de outra sessão: 35 contêineres (`pytorch-model-recovery`, `crack-7z-hash`,
+      `extract-moves-from-video`, `regex-chess`, `postgres`…), com limite de 2 a 4 GiB cada.
+    - Servidores vite e Playwright, o Blockbench e o `bedrock_server`.
+    - O `rust-analyzer` desta sessão, com 1,46 GiB em swap, foi encerrado.
+  - **O teste que falhou** (`options::a_slow_conversation_waits_for_hydration_and_plus`, do GPT) falhou no mesmo
+    segundo em que o Chrome foi morto. Na tentativa seguinte ele passou, e o diff só muda o `serde_json` no
+    `Cargo.lock`.
+  - **O que ficou provado.** O estágio `security`, rodado sozinho no head `992498f`, passou (`gate: security ok`). Os
+    estágios `static` e `test` passaram nas duas tentativas.
+  - **Mitigação.** Nenhum processo de outro projeto foi encerrado, e a política de OOM não foi mudada.
+    - O gate final só começa numa janela calma: nenhuma morte por OOM no `journalctl -k` nos últimos 10 min,
+      `MemAvailable` ≥ 8 GiB e `SwapFree` ≥ 3 GiB, em 3 amostras seguidas de 20 em 20 s.
+    - O script `~/.cache/azam-images-bridge/gate-when-quiet.sh` faz a espera só lendo `/proc/meminfo` e o journal.
+      Depois roda `git-deliver gate --check gate=scripts/gate.sh`.
+    - Só há nova tentativa quando o OOM está comprovado: o journal do usuário registra o próprio scope do gate
+      (`run-p<pid do bash do gate>-i*.scope`) com `Failed with result 'oom-kill'`, ou o kernel matou por OOM, durante
+      o gate, um `chrome` com o `oom_score_adj` 500 dos builds (o Chrome dos testes sai do scope do gate). Nesse
+      caso ele espera outra janela, até 3 tentativas em 4 h.
+    - Qualquer outra falha para na hora, sem nova tentativa.
 
 ## Evidência
 
@@ -323,13 +364,18 @@ Achados do `test-gaming-check`, mantidos com justificativa:
 - **1 `special-case` em `src/flow/selectors.rs:22`.** É falso positivo: o literal `'none'` é o
   `display !== 'none'` do teste de visibilidade, dentro da string JavaScript `PRELUDE`.
 
-Gate e entrega. O `git-delivery` roda o `git-deliver ship`, que faz o commit, roda o gate e grava a prova dele, abre o
-PR squash para a `main`, espera o CI e faz o merge.
+Gate e entrega:
+1. A sessão principal roda o gate longo (`git-deliver gate --check gate=scripts/gate.sh`) numa janela calma (S8). A
+   prova fica gravada para o head.
+2. O `git-delivery` roda o `git-deliver ship` com o mesmo `--check`. O gate é pulado (`proof_valid`), e ele publica
+   o PR squash para a `main`, espera o CI (`static`, `test`, `coverage`, `security`, exigidos pelo ruleset) e faz o
+   merge.
 
 | Rodada | Head | Resultado |
 |---|---|---|
 | 1 | `0e3f045` | vermelho só no `coverage` (S6). Os estágios `static` e `test` passaram; o `security` não chegou a rodar. Nada foi publicado. |
-| 2 | o head final da branch, com a correção de S6, integrado à `main` já com o PR de S7 | registrado no PR e no relatório final, porque este registro faz parte do commit testado |
+| 2 e 3 | `992498f` (PR de dependências, abandonado) | duas tentativas mortas por OOM global no `coverage`, aos 339 s e 346 s (S8). O `security` sozinho passou. Nada foi publicado. |
+| 4 | o head final da branch: feature, correção de S6, commit do `serde_json` e este registro | registrado no PR e no relatório final, porque este registro faz parte do commit testado |
 
 Na rodada 1, o runtime do worker (rota `antigravity-acp2`) deixou um `skills/system/run-workflow/SKILL.md` não
 rastreado no repositório. O `git-deliver` o manteve fora do commit (`--keep-local`), e ele foi apagado depois.
