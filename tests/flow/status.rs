@@ -13,7 +13,7 @@ use std::{
 #[test]
 #[ignore = "requer Chrome + Xvfb (DISPLAY)"]
 #[serial]
-fn check_ui_maps_elements_and_live_options_without_sending() {
+fn check_ui_maps_elements_and_current_options_without_sending() {
     let (home, mut client) = flow_session("mode=ok");
     let (outcome, sent) =
         sends_during(|| nanobanana_status(&mut client, json!({"check_ui": true})));

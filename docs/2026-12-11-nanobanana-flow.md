@@ -158,6 +158,39 @@ Lacunas:
     fora. Sem esse filtro, a primeira versão da sonda nunca clicava.
   - **Verificação.** Com a regra nova, a sonda clicou os três menus do download, a 180, 166 e 213 ms, e o download
     começou.
+- **S6 (gate, 2026-12-11).** A primeira rodada do gate, no commit `0e3f045`, ficou vermelha só no estágio `coverage`:
+  `src/flow/settings.rs` teve 75,93% (< 80%). Todos os testes passaram.
+  - **Causa.** O teste `check_ui_maps_elements_and_live_options_without_sending` (`tests/flow/status.rs`) tinha `live_`
+    no nome. O `--skip live_` do `coverage` casa substring e o pulou: "22 passed; 1 filtered out" no binário `flow`.
+    Ele é o único teste que exercita `inspect_flow` e `menu_entries`, as linhas 221–267 que o relatório de cobertura
+    deu como descobertas.
+  - **Reincidência.** Em 2026-11-25 o mesmo filtro pulou um teste de Xvfb. A regra ficou só em `docs/testing.md`.
+  - **Correção.** O teste virou `check_ui_maps_elements_and_current_options_without_sending`, com as mesmas
+    asserções. O estágio `static` ganhou `live_names`, que falha com qualquer `fn` com `live_` no nome fora de
+    `tests/live.rs`.
+    - Vermelho observado antes do renome: `live_ in a function name outside tests/live.rs …
+      tests/flow/status.rs:16`.
+    - Verde depois: `test names ok`.
+  - **Contrato do teste.** Antes: o nome tinha `live_` e o teste ficava fora do gate. Agora: o mesmo corpo roda no
+    `coverage`. A prova de que o teste estava errado é o log do gate
+    (`~/.cache/git-deliver/azam-images-bridge/20261211T055441Z-gate/gate.log`).
+- **S7 (gate, 2026-12-11).** A rodada 2 também cairia no estágio `security`: três avisos da RustSec, publicados
+  depois do último CI verde da `main`, todos no `serde_json` 1.0.154 e corrigidos em 1.0.157:
+  RUSTSEC-2026-0649 (`RawValue` a partir de `Map`), RUSTSEC-2026-0650 (estouro de pilha ao ler `Value`) e
+  RUSTSEC-2026-0659 (mensagem não UTF-8 com chave `bool`).
+  - **Achado num pré-teste.** Rodei só o estágio `security`, que não compila nada, antes da rodada completa. O
+    `Cargo.lock` desta branch é igual ao da `main`, então a `main` também estava vermelha.
+  - **Alcance.** O código não usa `RawValue` (0649). O JSON que o bridge lê vem do cliente MCP e do Chrome pelo CDP,
+    os dois locais (0650 e 0659).
+  - **Correção em PR separado.** `fix(deps): serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659)`, na branch
+    `fix/deps-serde-json-advisories`, entra na `main` antes desta feature. Ele muda só o `Cargo.lock` (2 linhas) e o
+    CHANGELOG (`Security`). Assim, reverter um dos dois PRs não desfaz o outro.
+  - **Verificação no worktree do PR.**
+    - `cargo deny --locked check`: saída 0 ("advisories ok, bans ok, licenses ok, sources ok").
+    - `osv-scanner scan source -L Cargo.lock`: só acusa o RUSTSEC-2026-0543 do `chrono`, exceção aceita em 2026-11-25
+      no `deny.toml`.
+  - **Ficam como alerta**, sem falhar o gate: `serde`, `serde_core` e `serde_derive` 1.0.229 e o
+    `pin-project-lite`, marcados como *yanked*.
 
 ## Evidência
 
@@ -283,11 +316,20 @@ Achados do `test-gaming-check`, mantidos com justificativa:
   comentário de módulo de `tests/flow/main.rs` que cita o `#[ignore]` e os 3 `#[ignore = "Google Flow real…"]` de
   `tests/live.rs`.
   - Os testes com Chrome já eram `#[ignore]` na `main` (11 só em `tests/contract/basic.rs`). O estágio `coverage`
-    do gate os roda com `--include-ignored --skip live_` (`scripts/gate.sh`), então eles não são pulados.
+    do gate os roda com `--include-ignored --skip live_` (`scripts/gate.sh`), então eles não são pulados. A exceção
+    era o teste de `check_ui` com `live_` no nome, renomeado (S6). O estágio `static` agora barra esse caso.
   - Os `live_*` são `#[ignore]` pela regra do repositório (ADR 0009) e rodaram à mão, com autorização (ledger).
   - Nenhum teste existente perdeu asserção ou foi apagado.
 - **1 `special-case` em `src/flow/selectors.rs:22`.** É falso positivo: o literal `'none'` é o
   `display !== 'none'` do teste de visibilidade, dentro da string JavaScript `PRELUDE`.
 
-Gate e entrega: ver o relatório final da tarefa. O gate roda uma vez via `gate-runner` antes do commit, e a entrega
-é um PR squash para a `main` via `git-delivery`.
+Gate e entrega. O `git-delivery` roda o `git-deliver ship`, que faz o commit, roda o gate e grava a prova dele, abre o
+PR squash para a `main`, espera o CI e faz o merge.
+
+| Rodada | Head | Resultado |
+|---|---|---|
+| 1 | `0e3f045` | vermelho só no `coverage` (S6). Os estágios `static` e `test` passaram; o `security` não chegou a rodar. Nada foi publicado. |
+| 2 | o head final da branch, com a correção de S6, integrado à `main` já com o PR de S7 | registrado no PR e no relatório final, porque este registro faz parte do commit testado |
+
+Na rodada 1, o runtime do worker (rota `antigravity-acp2`) deixou um `skills/system/run-workflow/SKILL.md` não
+rastreado no repositório. O `git-deliver` o manteve fora do commit (`--keep-local`), e ele foi apagado depois.

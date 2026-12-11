@@ -38,6 +38,8 @@ textos de erro com prefixo estável), os subcomandos e as variáveis `AZAM_IMAGE
 - A mensagem de `timeout` da carga da página passa de "ChatGPT page did not finish loading in time" para "The page did
   not finish loading in time" (mesmo `error_kind`).
 - `bridge_status` conta só as chamadas de `generate_image`; `src/mcp.rs` virou o módulo `src/mcp/`.
+- Gate, estágio `static`: barra `fn` com `live_` no nome fora de `tests/live.rs`, porque o `--skip live_` do
+  `coverage` pulava esses testes em silêncio.
 
 ### Fixed
 

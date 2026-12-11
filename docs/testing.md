@@ -35,7 +35,7 @@ Um script, a mesma chamada no local e no CI ([ADR-0010](decisions/0010-gate-unic
 
 ```bash
 scripts/gate.sh             # todos os estágios
-scripts/gate.sh static      # fmt, clippy (todas as features e sem default) -D warnings, limites de estrutura, systemd-analyze
+scripts/gate.sh static      # fmt, clippy (todas as features e sem default) -D warnings, limites de estrutura, nomes de teste, systemd-analyze
 scripts/gate.sh test        # cargo test --locked --no-default-features (sem Chrome)
 scripts/gate.sh coverage    # Xvfb :94 + cargo llvm-cov com fixture; >= 80% de linhas por arquivo de src/
 scripts/gate.sh security    # gitleaks, cargo deny, actionlint, zizmor, shellcheck
@@ -43,8 +43,15 @@ scripts/gate.sh security    # gitleaks, cargo deny, actionlint, zizmor, shellche
 
 `coverage` sobe um Xvfb próprio em `:94` se o socket não existir (e o encerra no fim) e roda
 `-- --include-ignored --skip live_ --test-threads=1`. Por isso **todo teste que gera imagem real precisa ter `live_`
-no nome e ficar em `tests/live.rs`**, e nenhum outro teste pode conter `live_` (um teste de Xvfb foi renomeado em
-2026-11-25 porque o filtro o pulava).
+no nome e ficar em `tests/live.rs`**, e nenhum outro teste pode conter `live_`.
+
+O filtro do libtest casa substring, então pula qualquer nome que contenha `live_`. Isso já tirou testes do gate duas
+vezes:
+- 2026-11-25: um teste de Xvfb;
+- 2026-12-11: `check_ui_maps_elements_and_live_options_without_sending`, e `src/flow/settings.rs` caiu para 75,9%.
+
+Desde 2026-12-11 o estágio `static` barra qualquer `fn` com `live_` no nome fora de `tests/live.rs` (`live_names` em
+`scripts/gate.sh`).
 
 Durante a edição, rode só o que for rápido e focado:
 
