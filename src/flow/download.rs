@@ -5,9 +5,15 @@
 use super::{
     next_event,
     options::Download,
-    selectors::{covered, size_item, Find, Target, SETTLE_POLL},
+    selectors::{
+        covered, script, size_item, Approach, Find, Step, Target, CENTER, REACH, SETTLE_POLL,
+    },
 };
-use crate::browser::{ax, ensure_private_dir, BrowserSession};
+use crate::browser::{
+    ax, ensure_private_dir,
+    human::{Wheel, WheelState},
+    BrowserSession,
+};
 use crate::chatgpt::selectors::{fetch_image_script, Strategy};
 use crate::telemetry::error::{ErrorKind, FlowError};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -18,8 +24,14 @@ use tokio::time::{sleep, Instant};
 use tracing::warn;
 
 const MENU_WAIT: Duration = Duration::from_secs(8);
-/// The "download complete" toast covers the top-right tiles' menu button for ~5.5 s.
+/// A late "download complete" notice covers the top-right tiles' menu button for ~5.5 s.
 const TILE_WAIT: Duration = Duration::from_secs(15);
+/// The tile's buttons may exist only while it is hovered: how long they get to show up once
+/// the cursor is on the tile.
+const HOVER_WAIT: Duration = Duration::from_secs(1);
+/// Finding and clicking the notice's "Dispensar", and waiting for the notice to go (A8).
+const TOAST_CLICK_WAIT: Duration = Duration::from_secs(2);
+const TOAST_GONE_WAIT: Duration = Duration::from_secs(2);
 /// Upscales are made on demand (4K took ~9 s on 2026-12-11).
 const BEGIN_WAIT: Duration = Duration::from_secs(150);
 const FINISH_WAIT: Duration = Duration::from_secs(120);
@@ -33,22 +45,75 @@ pub(super) struct Fetched {
     pub suggested: Option<String>,
 }
 
+/// How far inside the download submenu the cursor enters it (px): clear of its edge, so the turn
+/// toward a size stays inside the panel.
+const SUBMENU_INSET_PX: f64 = 8.0;
+
+/// Where the cursor enters the open download submenu (S9): beside the "Fazer o download" row, at
+/// that row's height, `SUBMENU_INSET_PX` inside the panel; `settled` is false while it animates.
+#[derive(Debug, Deserialize)]
+struct SubmenuEntry {
+    settled: bool,
+    #[serde(default)]
+    x: f64,
+    #[serde(default)]
+    y: f64,
+}
+
+/// S9 (real Flow, 2026-12-11): Angular Material closes a submenu as soon as the pointer enters
+/// another row of its parent menu. A path from the "Fazer o download" row down to a lower size
+/// crosses one (10 of 20 such paths closed the submenu on the real page); entering along the row
+/// first did not (0 of 20). `size` finds a size item, `row` the row that opened the submenu.
+fn submenu_entry_script(size: &str, row: &str) -> String {
+    format!(
+        r#"let item = null, row = null;
+try {{ item = {size}; row = {row}; }} catch (error) {{ return null; }}
+if (!item || !row) return null;
+const menu = item.closest('[role=menu]') || item.parentElement;
+let opacity = 1, moving = false;
+for (let node = menu; node; node = node.parentElement) {{
+  opacity *= Number(getComputedStyle(node).opacity);
+  moving ||= node.getAnimations().some((a) => a.playState === 'running' && a.timeline === document.timeline && Number.isFinite(a.effect?.getComputedTiming().endTime));
+}}
+if (opacity < 0.99 || moving) return {{ settled: false }};
+const p = menu.getBoundingClientRect(), r = row.getBoundingClientRect();
+const inset = Math.min({SUBMENU_INSET_PX}, p.width / 4, p.height / 4);
+const x = p.left >= r.right - 1 ? p.left + inset : p.right - inset;
+const y = Math.min(Math.max(r.top + r.height / 2, p.top + inset), p.bottom - inset);
+return {{ settled: true, x, y }};"#
+    )
+}
+
 #[derive(Debug, Deserialize)]
 struct Tile {
     x: f64,
     y: f64,
     src: String,
+    /// The landing point is inside what the page shows; if not, `wheel` says how to scroll.
+    placed: bool,
+    wheel: Option<Wheel>,
 }
 
-fn tile_script(id: &str) -> String {
+/// Where the image of `id` is (nothing is scrolled: the wheel does that).
+fn tile_script(id: &str, (fx, fy): (f64, f64)) -> String {
     format!(
         r#"const img = document.querySelector(`img[data-media-id=${{CSS.escape({id})}}]`);
 if (!img) return null;
-img.scrollIntoView({{ block: 'center' }});
-const r = img.getBoundingClientRect();
-return {{ x: r.left + r.width / 2, y: r.top + r.height / 2, src: img.currentSrc || img.src || '' }};"#,
+{REACH}
+const {{ x, y, placed, wheel }} = reach(img, {fx}, {fy});
+return {{ x, y, placed, wheel, src: img.currentSrc || img.src || '' }};"#,
         id = Value::from(id)
     )
+}
+
+/// The registered fallback when the wheel cannot bring the tile into view.
+fn tile_into_view(id: &str) -> String {
+    script(&format!(
+        r#"const img = document.querySelector(`img[data-media-id=${{CSS.escape({id})}}]`);
+if (img) img.scrollIntoView({{ block: 'center' }});
+return !!img;"#,
+        id = Value::from(id)
+    ))
 }
 
 fn menu_button(id: &str) -> Find<'static> {
@@ -95,6 +160,13 @@ fn invalid(message: String) -> FlowError {
     FlowError::new(ErrorKind::DownloadInvalid, message)
 }
 
+fn tile_not_found(id: &str) -> FlowError {
+    FlowError::new(
+        ErrorKind::ElementNotFound,
+        format!("elemento `tile` não encontrado no Flow (imagem {id})"),
+    )
+}
+
 impl BrowserSession {
     /// Downloads the media `ids` in order into `dir` (private, emptied as files are read).
     pub(super) async fn flow_download(
@@ -127,54 +199,154 @@ impl BrowserSession {
                 Err(error) => return Err(error),
             };
             fetched.push(one);
+            // The "download complete" notice covers the next tiles' buttons: close it instead of
+            // waiting it out.
+            if index + 1 < ids.len() {
+                self.dismiss_toast(true).await?;
+            }
         }
         Ok(fetched)
     }
 
-    async fn tile(&self, id: &str) -> Result<Tile, FlowError> {
-        self.flow_eval::<Option<Tile>>(&tile_script(id))
-            .await?
-            .ok_or_else(|| {
-                FlowError::new(
-                    ErrorKind::ElementNotFound,
-                    format!("elemento `tile` não encontrado no Flow (imagem {id})"),
-                )
-            })
+    /// Closes the "download complete" notice: a human click on its "Dispensar", then up to
+    /// `TOAST_GONE_WAIT` for it to go. `true` when there was a notice. Best effort: one that
+    /// cannot be closed only logs (the next click waits it out).
+    pub(super) async fn dismiss_toast(&self, with_aria: bool) -> Result<bool, FlowError> {
+        let find = Target::ToastDismiss.find();
+        let Some((strategy, _)) = self.flow_find(&find, with_aria).await? else {
+            return Ok(false);
+        };
+        self.note_flow_strategy(find.name, strategy);
+        match self.flow_click(&find, TOAST_CLICK_WAIT).await {
+            Ok(_) => {}
+            Err(error) if error.kind == ErrorKind::ElementNotFound => {
+                warn!(%error, "the download notice could not be dismissed");
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        }
+        let started = Instant::now();
+        while self.flow_find(&find, with_aria).await?.is_some() {
+            if started.elapsed() >= TOAST_GONE_WAIT {
+                warn!("the download notice is still there after being dismissed");
+                break;
+            }
+            sleep(SETTLE_POLL).await;
+        }
+        Ok(true)
     }
 
-    /// The tile's "Mais opções": css inside the tile once a click would reach it, else the
-    /// accessibility match nearest to it (no hit test there).
-    async fn open_tile_menu(&self, id: &str, tile: &Tile) -> Result<(), FlowError> {
-        let cdp = self.cdp()?;
-        let find = menu_button(id);
-        let started = Instant::now();
-        let point = loop {
-            match self.flow_find(&find, false).await? {
-                Some((strategy, hit)) if hit.hittable => {
-                    self.note_flow_strategy(find.name, strategy);
-                    break (hit.x, hit.y);
+    async fn read_tile(&self, id: &str, landing: (f64, f64)) -> Result<Option<Tile>, FlowError> {
+        Ok(self
+            .flow_eval::<Option<Tile>>(&tile_script(id, landing))
+            .await?)
+    }
+
+    /// The tile of `id`, brought into view by the wheel (by script once the wheel gives up).
+    async fn tile(&self, id: &str) -> Result<Tile, FlowError> {
+        let landing = self.draw_landing();
+        let mut wheel = WheelState::default();
+        let mut scripted = false;
+        loop {
+            let tile = self
+                .read_tile(id, landing)
+                .await?
+                .ok_or_else(|| tile_not_found(id))?;
+            if tile.placed {
+                return Ok(tile);
+            }
+            match wheel.turn(tile.wheel, (tile.x, tile.y)) {
+                Some(turn) => self.wheel_step(&turn).await?,
+                None if !scripted => {
+                    scripted = true;
+                    self.scroll_fallback("tile", &tile_into_view(id)).await?;
                 }
-                Some(_) if started.elapsed() < TILE_WAIT => sleep(SETTLE_POLL).await,
-                Some(_) => return Err(covered(find.name)),
-                None => {
-                    let distance = |(x, y): (f64, f64)| (x - tile.x).powi(2) + (y - tile.y).powi(2);
-                    let nearest = ax::find(&cdp, find.role, find.names, false)
-                        .await?
-                        .into_iter()
-                        .map(|found| found.point)
-                        .min_by(|a, b| distance(*a).total_cmp(&distance(*b)));
-                    let Some(point) = nearest else {
-                        return Err(FlowError::new(
-                            ErrorKind::ElementNotFound,
-                            "elemento `tile_menu` não encontrado no Flow (estratégias tentadas: css, aria)",
-                        ));
-                    };
-                    self.note_flow_strategy(find.name, Strategy::Aria);
-                    break point;
+                None => return Ok(tile),
+            }
+        }
+    }
+
+    /// The tile's "Mais opções", reached by one glide from wherever the cursor is: its buttons
+    /// only take the pointer while the tile is hovered, so the glide itself is the hover (no
+    /// fixed wait, A9) and the click waits until the buttons are there. Css inside the tile; when
+    /// the tile has no such button (or none on screen) until it is hovered, the cursor goes to
+    /// the tile first; the accessibility match nearest to the tile is the last strategy.
+    async fn open_tile_menu(&self, id: &str, tile: &Tile) -> Result<(), FlowError> {
+        let find = menu_button(id);
+        self.react().await;
+        let mut deadline = Instant::now() + TILE_WAIT;
+        let mut approach = Approach::hovering(self.draw_landing());
+        let mut hovered = false;
+        let mut hover_until = Instant::now();
+        loop {
+            let found = self.flow_find_at(&find, false, approach.landing).await?;
+            if !hovered && !found.as_ref().is_some_and(|(_, hit)| hit.placed) {
+                hovered = true;
+                let started = Instant::now();
+                self.glide_to(tile.x, tile.y).await?;
+                deadline += started.elapsed();
+                hover_until = Instant::now() + HOVER_WAIT;
+                continue;
+            }
+            let Some((strategy, hit)) = found else {
+                if Instant::now() >= hover_until {
+                    return self.click_nearest_menu(&find, tile).await;
+                }
+                sleep(SETTLE_POLL).await;
+                continue;
+            };
+            self.note_flow_strategy(find.name, strategy);
+            let moving = Instant::now();
+            match self.approach_step(&find, &hit, &mut approach).await? {
+                Step::Pressed => return Ok(()),
+                Step::Moved => deadline += moving.elapsed(),
+                Step::Waiting => {
+                    if Instant::now() >= deadline {
+                        return Err(covered(find.name));
+                    }
+                    // A late "download complete" notice may be over the button.
+                    if !self.dismiss_toast(false).await? {
+                        sleep(SETTLE_POLL).await;
+                    }
                 }
             }
+        }
+    }
+
+    /// Last strategy for the tile's menu: the accessibility match nearest to the tile (it has no
+    /// hit test).
+    async fn click_nearest_menu(&self, find: &Find<'_>, tile: &Tile) -> Result<(), FlowError> {
+        let distance = |(x, y): (f64, f64)| (x - tile.x).powi(2) + (y - tile.y).powi(2);
+        let nearest = ax::find(&self.cdp()?, find.role, find.names, false)
+            .await?
+            .into_iter()
+            .map(|found| found.point)
+            .min_by(|a, b| distance(*a).total_cmp(&distance(*b)));
+        let Some((x, y)) = nearest else {
+            return Err(FlowError::new(
+                ErrorKind::ElementNotFound,
+                "elemento `tile_menu` não encontrado no Flow (estratégias tentadas: css, aria)",
+            ));
         };
-        cdp.click_at(point.0, point.1).await?;
+        self.note_flow_strategy(find.name, Strategy::Aria);
+        self.click_point(x, y).await?;
+        Ok(())
+    }
+
+    /// S9: once the download submenu stops moving, the cursor goes straight along the row it
+    /// clicked into the submenu, and the size click turns from there. Without a settled submenu in
+    /// `MENU_WAIT` it does nothing: the size click that follows reports what is missing.
+    async fn enter_submenu(&self, size: &Find<'_>) -> Result<(), FlowError> {
+        let body = submenu_entry_script(&size.css, &Target::DownloadItem.find().css);
+        let started = Instant::now();
+        while started.elapsed() < MENU_WAIT {
+            match self.flow_eval::<Option<SubmenuEntry>>(&body).await? {
+                Some(entry) if entry.settled => {
+                    return Ok(self.glide_along(entry.x, entry.y, 0.0).await?);
+                }
+                _ => sleep(SETTLE_POLL).await,
+            }
+        }
         Ok(())
     }
 
@@ -187,20 +359,14 @@ impl BrowserSession {
         let cdp = self.cdp()?;
         self.press_escape().await?;
         let tile = self.tile(id).await?;
-        // The tile buttons show on hover.
-        cdp.call(
-            "Input.dispatchMouseEvent",
-            json!({"type": "mouseMoved", "x": tile.x, "y": tile.y, "button": "none"}),
-        )
-        .await?;
-        sleep(Duration::from_millis(400)).await;
         let mut events = cdp.subscribe();
         self.open_tile_menu(id, &tile).await?;
         self.flow_click(&Target::DownloadItem.find(), MENU_WAIT)
             .await?;
         let (names, original) = size_names(download);
-        self.flow_click(&size_item(names, original), MENU_WAIT)
-            .await?;
+        let size = size_item(names, original);
+        self.enter_submenu(&size).await?;
+        self.flow_click(&size, MENU_WAIT).await?;
         let begun = next_event(&mut events, "Browser.downloadWillBegin", BEGIN_WAIT, |_| {
             true
         })
@@ -249,7 +415,11 @@ impl BrowserSession {
     }
 
     async fn fetch_shown(&self, id: &str) -> Result<Fetched, String> {
-        let tile = self.tile(id).await.map_err(|error| error.message)?;
+        let tile = self
+            .read_tile(id, CENTER)
+            .await
+            .map_err(|error| error.message)?
+            .ok_or_else(|| tile_not_found(id).message)?;
         let encoded = self
             .evaluate(&fetch_image_script(&original_url(&tile.src)))
             .await?;
@@ -316,6 +486,38 @@ mod tests {
             "{}",
             button.css
         );
-        assert!(tile_script("m-1").contains(r#"CSS.escape("m-1")"#));
+        assert!(tile_script("m-1", CENTER).contains(r#"CSS.escape("m-1")"#));
+    }
+
+    #[test]
+    fn the_submenu_is_entered_beside_the_row_that_opened_it() {
+        let body = submenu_entry_script("findSize()", "findRow()");
+        assert!(
+            body.contains("item = findSize(); row = findRow();"),
+            "{body}"
+        );
+        assert!(
+            body.contains("Math.min(8, p.width / 4, p.height / 4)"),
+            "{body}"
+        );
+        assert!(body.contains("return { settled: false }"), "{body}");
+        for forbidden in ["scrollIntoView", "scrollTop", ".click("] {
+            assert!(!body.contains(forbidden), "{forbidden}");
+        }
+    }
+
+    #[test]
+    fn the_tile_is_located_without_scrolling() {
+        // A7: the wheel brings the tile in; the script fallback is separate and registered.
+        let script = tile_script("m-1", (0.1, -0.1));
+        assert!(script.contains("reach(img, 0.1, -0.1)"), "{script}");
+        for forbidden in ["scrollIntoView", "scrollTop", "scrollTo(", "scrollBy("] {
+            assert!(!script.contains(forbidden), "{forbidden}");
+        }
+        let fallback = tile_into_view("m-1");
+        assert!(fallback.contains("scrollIntoView") && fallback.contains(r#"CSS.escape("m-1")"#));
+        let missing = tile_not_found("m-1");
+        assert_eq!(missing.kind, ErrorKind::ElementNotFound);
+        assert!(missing.message.contains("`tile`") && missing.message.contains("m-1"));
     }
 }

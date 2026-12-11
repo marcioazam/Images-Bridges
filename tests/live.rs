@@ -275,3 +275,66 @@ fn live_nanobanana_reference_wide_pair() {
         );
     }
 }
+
+/// The `calls.jsonl` line of `call_id` in the real state directory.
+fn call_line(call_id: &str) -> Value {
+    let state = std::env::var("XDG_STATE_HOME").map_or_else(
+        |_| PathBuf::from(std::env::var("HOME").unwrap()).join(".local/state"),
+        PathBuf::from,
+    );
+    fs::read_to_string(state.join("azam-images-bridge/calls.jsonl"))
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|line| line["call_id"] == call_id)
+        .unwrap_or_else(|| panic!("no calls.jsonl line for {call_id}"))
+}
+
+fn warm_pid(client: &mut McpClient) -> Option<u64> {
+    let outcome = client.request(
+        "tools/call",
+        json!({"name": "nanobanana_status", "arguments": {}}),
+        WAIT,
+    );
+    assert!(!outcome.is_error(), "{:?}", outcome.result);
+    outcome.result["structuredContent"]["warm_browser"]["pid"].as_u64()
+}
+
+/// ADR 0012 live: the second generation of one client reuses the warm Chrome and the project tab
+/// (step `reuse`, no `chrome_start`/`page_load`, same PID). Two generations.
+#[test]
+#[serial]
+#[ignore = "Google Flow real, perfil real e Xvfb :94"]
+fn live_nanobanana_second_call_reuses_the_warm_tab() {
+    let (mut client, url) = flow_client();
+    let prompt = "A photorealistic close-up of a ripe yellow banana on a light oak table, soft window light from the left, shallow depth of field.";
+    let first = nanobanana(
+        &mut client,
+        &url,
+        json!({"prompt": prompt, "timeout_seconds": 300}),
+    );
+    let pid = warm_pid(&mut client).expect("a warm browser after a successful call");
+    let second = nanobanana(
+        &mut client,
+        &url,
+        json!({"prompt": prompt, "timeout_seconds": 300}),
+    );
+    assert_eq!(warm_pid(&mut client), Some(pid), "the same Chrome");
+    let (cold, warm) = (
+        call_line(first["call_id"].as_str().unwrap()),
+        call_line(second["call_id"].as_str().unwrap()),
+    );
+    eprintln!(
+        "MEASURE live cold: {} ms, steps {}",
+        cold["duration_ms"], cold["steps"]
+    );
+    eprintln!(
+        "MEASURE live warm: {} ms, steps {}",
+        warm["duration_ms"], warm["steps"]
+    );
+    assert!(cold["steps"].get("chrome_start").is_some(), "{cold}");
+    assert!(warm["steps"].get("reuse").is_some(), "{warm}");
+    for step in ["chrome_start", "page_load"] {
+        assert!(warm["steps"].get(step).is_none(), "{step}: {warm}");
+    }
+}

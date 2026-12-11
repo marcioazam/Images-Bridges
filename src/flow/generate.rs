@@ -8,7 +8,10 @@ use super::{
     upload::stage_references,
     LOGIN_REQUIRED,
 };
-use crate::browser::BrowserSession;
+use crate::browser::{
+    human::{Wheel, WheelState},
+    BrowserSession,
+};
 use crate::chatgpt::{composer_holds, copy_to_output, save_all, selectors::Strategy, SavedImage};
 use crate::telemetry::{
     artifacts,
@@ -101,8 +104,21 @@ return {{ ids, titles, pending, progress, failures, snackbar: bar ? (norm(bar.in
     ))
 }
 
-/// Grid back to the top: new tiles are inserted there, and the virtual scroll only renders
-/// tiles near the viewport.
+/// The first grid scrolled away from the top (new tiles are inserted there, and the virtual
+/// scroll only renders tiles near the viewport): how far, and the box to turn the wheel over.
+const GRID_SCROLL: &str = r#"const grid = [...document.querySelectorAll('cdk-virtual-scroll-viewport, .tiles-container')].find((v) => visible(v) && v.scrollTop > 0);
+if (!grid) return null;
+const b = grid.getBoundingClientRect();
+return { top: grid.scrollTop, wheel: { left: Math.max(0, b.left), top: Math.max(0, b.top), right: Math.min(innerWidth, b.right), bottom: Math.min(innerHeight, b.bottom), down: false } };"#;
+
+#[derive(Debug, Deserialize)]
+struct GridScroll {
+    top: f64,
+    wheel: Wheel,
+}
+
+/// Registered fallback (`scroll_fallback`) for when the wheel cannot bring the grid back to the
+/// top; the Flow path never runs it otherwise.
 const SCROLL_TOP: &str = "document.querySelectorAll('cdk-virtual-scroll-viewport, .tiles-container').forEach((v) => { v.scrollTop = 0; }); true";
 
 /// The ids of `state` that are neither in `baseline` nor uploads of this call (an upload
@@ -182,8 +198,9 @@ fn timeout_message(timeout: Duration) -> String {
 }
 
 impl BrowserSession {
-    /// Runs the whole flow in a fresh Chrome and always closes it (same contract as the
-    /// ChatGPT `generate`: `deadline` bounds every step, artifacts on a failure with a page).
+    /// Runs the whole flow and closes Chrome on any failure (same contract as the ChatGPT
+    /// `generate`: `deadline` bounds every step, artifacts on a failure with a page). A success
+    /// leaves a warm browser open for the next call (ADR 0012); without one it closes too.
     pub async fn generate_flow(
         &mut self,
         prompt: &str,
@@ -205,22 +222,31 @@ impl BrowserSession {
         }
         let steps = self.steps.clone();
         let _ = steps.time("close", || {
-            self.close();
+            if result.is_ok() {
+                self.release_warm();
+            } else {
+                self.close();
+            }
             Ok::<_, FlowError>(())
         });
         result
     }
 
-    /// `nanobanana_status` with `check_ui`: opens the project, checks the login and maps the
-    /// UI read-only (`inspect_flow`); always closes Chrome.
+    /// `nanobanana_status` with `check_ui`: opens (or reuses) the project, checks the login and
+    /// maps the UI read-only (`inspect_flow`); like a generation, it leaves the browser warm on
+    /// success and closes it on failure.
     pub async fn check_flow_ui(&mut self) -> Result<Value, FlowError> {
         let result = async {
-            self.start().await?;
+            self.start_warm().await?;
             self.require_flow_login().await?;
             self.inspect_flow().await
         }
         .await;
-        self.close();
+        if result.is_ok() {
+            self.release_warm();
+        } else {
+            self.close();
+        }
         result
     }
 
@@ -237,7 +263,7 @@ impl BrowserSession {
             .join("flow-work")
             .join(uuid::Uuid::now_v7().simple().to_string());
         progress("abrindo o Chrome…");
-        self.start().await?;
+        self.start_warm().await?;
         progress("abrindo o projeto do Flow…");
         steps.run("login_check", self.require_flow_login()).await?;
         steps.run("prepare", self.prepare_composer()).await?;
@@ -344,7 +370,7 @@ impl BrowserSession {
         match self.flow_find(&agent, true).await? {
             Some((strategy, hit)) if hit.pressed.as_deref() == Some("true") => {
                 self.note_flow_strategy(agent.name, strategy);
-                self.cdp()?.click_at(hit.x, hit.y).await?;
+                self.flow_click(&agent, STEP_WAIT).await?;
                 sleep(Duration::from_millis(500)).await;
                 let after = self.flow_locate(&agent, STEP_WAIT).await?;
                 if after.pressed.as_deref() == Some("true") {
@@ -367,9 +393,9 @@ impl BrowserSession {
             return Ok(());
         }
         let clear = Target::Clear.find();
-        if let Some((strategy, hit)) = self.flow_find(&clear, true).await? {
+        if let Some((strategy, _)) = self.flow_find(&clear, true).await? {
             self.note_flow_strategy(clear.name, strategy);
-            self.cdp()?.click_at(hit.x, hit.y).await?;
+            self.flow_click(&clear, STEP_WAIT).await?;
         } else {
             self.note_flow_strategy(clear.name, Strategy::Key);
             self.flow_click(&Target::Composer.find(), STEP_WAIT).await?;
@@ -409,11 +435,15 @@ impl BrowserSession {
             .map_err(|error| format!("Could not read the Flow grid: {error}"))
     }
 
-    /// Grid at the top and two equal readings `SETTLE_GAP` apart (late tiles are old ones).
+    /// Grid at the top and two equal readings `SETTLE_GAP` apart (late tiles are old ones); a
+    /// reused tab loaded long ago has no late tiles left, so one reading is enough.
     async fn settled_baseline(&self) -> Result<Vec<String>, FlowError> {
-        self.evaluate(SCROLL_TOP).await?;
+        self.scroll_grid_top().await?;
         let end = Instant::now() + SETTLE_MAX;
         let mut previous = self.grid_state().await?.ids;
+        if self.page_settled() {
+            return Ok(previous);
+        }
         loop {
             sleep(SETTLE_GAP).await;
             let current = self.grid_state().await?.ids;
@@ -421,6 +451,22 @@ impl BrowserSession {
                 return Ok(current);
             }
             previous = current;
+        }
+    }
+
+    /// Wheel steps over the grid until it is at the top; by script (registered) when the wheel
+    /// stops moving it.
+    async fn scroll_grid_top(&self) -> Result<(), FlowError> {
+        let mut wheel = WheelState::default();
+        loop {
+            let Some(grid) = self.flow_eval::<Option<GridScroll>>(GRID_SCROLL).await? else {
+                return Ok(());
+            };
+            let Some(turn) = wheel.turn(Some(grid.wheel), (0.0, grid.top)) else {
+                self.scroll_fallback("grid", SCROLL_TOP).await?;
+                return Ok(());
+            };
+            self.wheel_step(&turn).await?;
         }
     }
 
@@ -449,10 +495,9 @@ impl BrowserSession {
     async fn send_flow(&self, baseline: &[String], pending_before: usize) -> Result<(), FlowError> {
         let send = Target::Send.find();
         let started = Instant::now();
-        let hit = loop {
-            let hit = self.flow_locate(&send, STEP_WAIT).await?;
-            if !hit.disabled {
-                break hit;
+        loop {
+            if !self.flow_locate(&send, STEP_WAIT).await?.disabled {
+                break;
             }
             if started.elapsed() >= SEND_ENABLE_WAIT {
                 return Err(FlowError::new(
@@ -461,8 +506,8 @@ impl BrowserSession {
                 ));
             }
             sleep(Duration::from_millis(250)).await;
-        };
-        self.cdp()?.click_at(hit.x, hit.y).await?;
+        }
+        self.flow_click(&send, STEP_WAIT).await?;
         let clicked = Instant::now();
         let mut enter_sent = false;
         loop {

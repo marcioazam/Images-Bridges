@@ -66,11 +66,33 @@ Peças do harness:
 - **Total:** remova a entrada do `mcp.json`; `systemctl --user disable --now azam-images-bridge-xvfb.service` e apague
   a unit em `~/.config/systemd/user/`; apague `~/.local/share/azam-images-bridge/` (perfil logado e imagens) e
   `~/.local/state/azam-images-bridge/` (logs e artefatos).
+- **Só a sessão quente do NanoBanana** ([ADR-0012](decisions/0012-sessao-quente-do-flow.md)): ponha
+  `"AZAM_IMAGES_FLOW_IDLE_SECONDS": "0"` no `env` da entrada do nycode e reconecte o servidor (`/mcp reconnect
+  azam-images-bridge` ou uma sessão nova). Cada chamada volta a abrir e fechar o Chrome, sem build.
+
+## Sessão quente do NanoBanana
+
+Depois de uma geração com sucesso, o Chrome do perfil `flow-profile/` e a aba do projeto ficam abertos no Xvfb, por
+`AZAM_IMAGES_FLOW_IDLE_SECONDS` (padrão 300). A próxima chamada, de qualquer sessão do nycode, reusa a aba e pula a
+partida, a carga e o diálogo de direitos dos uploads.
+
+- **Ver:** `nanobanana_status` traz `warm_browser` (`open`, `idle_seconds`, `pid`, `idle_limit_seconds`). O estado
+  fica em `~/.local/share/azam-images-bridge/flow-browser.json`, e `pgrep -af flow-profile` mostra o processo.
+- **Fecha sozinho:**
+  - depois do tempo sem uso;
+  - quando a sessão do nycode termina (EOF ou SIGTERM do `serve`), se nenhuma chamada o estiver usando;
+  - em toda chamada que falha;
+  - antes de `login --nanobanana`.
+- **Fechar na mão**, sem perder nada: encerre a sessão do nycode, ou espere o tempo, ou rode `login --nanobanana`.
+  Matar o processo também é seguro: a próxima chamada descarta o estado de um PID morto e parte a frio.
+- **Memória:** ~0,5 GB enquanto aberto. Numa máquina com OOM frequente, reduza o tempo ou use `0`.
+- **Porta CDP:** fica aberta em `127.0.0.1` enquanto a sessão está quente (ADR-0012, riscos).
 
 ## Diagnóstico
 
 1. `bridge_status` / `nanobanana_status` (sem efeitos): Xvfb ativo, perfil, lock, login conhecido, última chamada do
-   provedor (o NanoBanana também diz se `AZAM_IMAGES_FLOW_URL` está configurada).
+   provedor (o NanoBanana também diz se `AZAM_IMAGES_FLOW_URL` está configurada e se há navegador quente, em
+   `warm_browser`).
 2. Com `check_ui: true`: abre a home do ChatGPT ou o projeto do Flow e diz a estratégia de cada elemento, sem clicar
    em enviar; no Flow também lê modelos, proporções, grupos e créditos do painel.
 3. `azam-images-bridge report --since 24h` (ou `--json`): ok/erro, erros por tipo, p50/p95 por passo, estratégias.

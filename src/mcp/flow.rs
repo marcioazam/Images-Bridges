@@ -5,7 +5,7 @@ use super::{
     UI_CHECK_TIMEOUT,
 };
 use crate::{
-    browser::{lock_profile, BrowserSession},
+    browser::{lock_profile, warm_browser_status, BrowserSession, WarmBrowser},
     chatgpt::allowed_roots,
     config,
     flow::{self, FlowGenerated, RawFlowOptions},
@@ -148,6 +148,8 @@ pub struct NanoBananaStatus {
     pub project_url: Option<String>,
     /// Models, ratios, groups and credits read from the UI; null unless `check_ui` ran.
     pub options: Option<Value>,
+    /// The browser kept open between calls (ADR 0012), read without the profile lock.
+    pub warm_browser: WarmBrowser,
 }
 
 fn summary_text(generated: &FlowGenerated) -> String {
@@ -201,6 +203,7 @@ impl Bridge {
         let _lock = steps.run("lock", lock_profile(&paths, deadline)).await?;
         let mut session = BrowserSession::new(&self.config, &paths)
             .with_url(url)
+            .with_flow_idle(self.config.flow_idle)
             .with_steps(steps.clone());
         let artifacts = self.state_dir.as_deref().map(|dir| (call_id, dir));
         session
@@ -244,7 +247,9 @@ impl Bridge {
     async fn check_flow_ui(&self, url: &str) -> Result<Value, FlowError> {
         let paths = self.paths.flow();
         let _lock = lock_profile(&paths, Instant::now()).await?;
-        let mut session = BrowserSession::new(&self.config, &paths).with_url(url);
+        let mut session = BrowserSession::new(&self.config, &paths)
+            .with_url(url)
+            .with_flow_idle(self.config.flow_idle);
         tokio::time::timeout(UI_CHECK_TIMEOUT, session.check_flow_ui())
             .await
             .unwrap_or_else(|_| {
@@ -320,11 +325,13 @@ impl Bridge {
             TOOL,
         )
         .await;
+        let warm_browser = || warm_browser_status(&self.paths.flow(), self.config.flow_idle);
         let mut output = NanoBananaStatus {
             base,
             configured: self.config.flow_url.is_some(),
             project_url: self.config.flow_url.clone(),
             options: None,
+            warm_browser: warm_browser(),
         };
         if args.check_ui.unwrap_or(false) {
             let Some(url) = self.config.flow_url.as_deref() else {
@@ -347,6 +354,8 @@ impl Bridge {
                             .collect::<BTreeMap<_, _>>()
                     });
                     output.options = Some(map["options"].clone());
+                    // The check launched or reused the browser and left it warm: read it again.
+                    output.warm_browser = warm_browser();
                 }
                 Err(error) => {
                     return tool_error(format!(
@@ -431,11 +440,30 @@ mod tests {
             configured: true,
             project_url: Some("https://flow.google.com/project/p".into()),
             options: Some(serde_json::json!({"models": ["Nano Banana 3"]})),
+            warm_browser: WarmBrowser {
+                open: true,
+                idle_seconds: Some(12),
+                pid: Some(4242),
+                idle_limit_seconds: 300,
+            },
         };
         let value = serde_json::to_value(&status).unwrap();
         assert_eq!(value["lock"], "free");
         assert_eq!(value["configured"], true);
+        assert_eq!(value["warm_browser"]["pid"], 4242);
         let schema = output_schema_of::<NanoBananaStatus>();
+        assert_matches_schema(&value, &schema, "$");
+        let closed = NanoBananaStatus {
+            warm_browser: WarmBrowser {
+                open: false,
+                idle_seconds: None,
+                pid: None,
+                idle_limit_seconds: 0,
+            },
+            ..status
+        };
+        let value = serde_json::to_value(&closed).unwrap();
+        assert!(value["warm_browser"]["idle_seconds"].is_null());
         assert_matches_schema(&value, &schema, "$");
     }
 

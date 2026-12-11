@@ -8,7 +8,9 @@ mod common;
 mod basic;
 mod failures;
 mod generate;
+mod human;
 mod status;
+mod warm;
 
 use common::*;
 use serde_json::{json, Value};

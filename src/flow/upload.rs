@@ -134,9 +134,15 @@ impl BrowserSession {
             let state = self.upload_state(names).await?;
             if state.dialog {
                 let consent = Target::Consent.find();
-                if let Some((strategy, hit)) = self.flow_find(&consent, true).await? {
+                if let Some((strategy, _)) = self.flow_find(&consent, true).await? {
                     self.note_flow_strategy(consent.name, strategy);
-                    self.cdp()?.click_at(hit.x, hit.y).await?;
+                    // The dialog may close under the click: keep polling, as before.
+                    match self.flow_click(&consent, STEP_WAIT).await {
+                        Err(error) if error.kind != ErrorKind::ElementNotFound => {
+                            return Err(error)
+                        }
+                        _ => {}
+                    }
                 }
             } else if state.ready.len() == names.len() {
                 return Ok(state.chips);

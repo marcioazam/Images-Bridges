@@ -58,8 +58,9 @@ Consumidor: nycode (`~/.nycode/agent/mcp.json`, skill `~/.nycode/agent/skills/az
 - Erros ao cliente mantêm o prefixo estável do texto e o `error_kind`; mudar isso é mudança de contrato: registre o
   antigo e o novo em `docs/` e atualize testes, README e a skill do nycode.
 - Toda entrada de tool é não confiável: validar antes do lock e do Chrome; paths só sob `$HOME` ou `/tmp`.
-- Limites: arquivo de código ≤ 800 linhas, ≤ 7 arquivos de código por diretório (`src/flow/` e `tests/contract/` estão
-  em 7: um arquivo novo pede subdiretório), cobertura ≥ 80% de linhas por arquivo.
+- Limites: arquivo de código ≤ 800 linhas, ≤ 7 arquivos de código por diretório (`src/browser/`, `src/chatgpt/`,
+  `src/flow/`, `src/telemetry/`, `tests/contract/` e `tests/flow/` estão em 7: um arquivo novo pede subdiretório),
+  cobertura ≥ 80% de linhas por arquivo.
 - Testes `live_*` só em `tests/live.rs`: o gate pula `live_` por nome.
 - Docs ficam em `docs/`: registro datado por tarefa (objetivo, aceite, decisões, evidência), ADR novo para decisão de
   arquitetura (nunca reescrever um ADR aceito: superseder). Evidência sem segredos nem IDs de conversa.

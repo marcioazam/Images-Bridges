@@ -139,12 +139,12 @@ async fn run(command: Command) -> Result<Exit, String> {
     browser::ensure_private_dir(&paths.home)?;
     match command {
         Command::Login { nanobanana: false } => {
-            browser::run_login(&config, &paths, &config.chatgpt_url)
+            browser::run_login(&config, &paths, &config.chatgpt_url, false)
                 .await
                 .map(|()| Exit::Normal)
         }
         Command::Login { nanobanana: true } => {
-            browser::run_login(&config, &paths.flow(), config.flow_login_url())
+            browser::run_login(&config, &paths.flow(), config.flow_login_url(), true)
                 .await
                 .map(|()| Exit::Normal)
         }

@@ -7,6 +7,7 @@ mod flow;
 mod prompts;
 
 use crate::{
+    browser,
     chatgpt::SavedImage,
     config::{Config, Paths, MAX_IMAGE_BYTES},
     telemetry::{
@@ -298,9 +299,12 @@ pub enum ServeEnd {
 }
 
 /// Serves MCP over stdio until the client closes the connection or SIGTERM/SIGINT arrives
-/// (then the active call is cancelled and given `SHUTDOWN_GRACE` to clean up).
+/// (then the active call is cancelled and given `SHUTDOWN_GRACE` to clean up). Either way, the
+/// warm NanoBanana browser is closed on the way out unless a call in another process uses it
+/// (ADR 0012).
 pub async fn serve(config: Config, paths: Paths) -> Result<ServeEnd, String> {
     let (stop, shutdown) = watch::channel(false);
+    let (flow_paths, flow_idle) = (paths.flow(), config.flow_idle);
     let bridge = Bridge::new(config, paths, shutdown);
     let active = Arc::clone(&bridge.active);
     let mut terminate = signal(SignalKind::terminate())
@@ -311,17 +315,22 @@ pub async fn serve(config: Config, paths: Paths) -> Result<ServeEnd, String> {
         .serve(stdio())
         .await
         .map_err(|error| format!("falha ao iniciar o servidor MCP: {error}"))?;
+    let closer = browser::spawn_idle_closer(flow_paths.clone(), flow_idle);
     // Kept pinned (not consumed by the select) so the service stays alive during cleanup.
     let waiting = service.waiting();
     tokio::pin!(waiting);
-    tokio::select! {
-        result = &mut waiting => {
-            result.map_err(|error| format!("servidor MCP encerrou com erro: {error}"))?;
-            Ok(ServeEnd::Closed)
-        }
+    let end = tokio::select! {
+        result = &mut waiting => result
+            .map(|_| ServeEnd::Closed)
+            .map_err(|error| format!("servidor MCP encerrou com erro: {error}")),
         _ = terminate.recv() => Ok(drain(&stop, &active).await),
         _ = interrupt.recv() => Ok(drain(&stop, &active).await),
+    };
+    if let Some(closer) = closer {
+        closer.abort();
     }
+    browser::close_on_exit(&flow_paths).await;
+    end
 }
 
 async fn drain(stop: &watch::Sender<bool>, active: &AtomicUsize) -> ServeEnd {

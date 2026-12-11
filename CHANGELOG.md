@@ -27,9 +27,23 @@ textos de erro com prefixo estável), os subcomandos e as variáveis `AZAM_IMAGE
   [docs/flow-element-map.md](docs/flow-element-map.md).
 - Prompts MCP `nanobanana_image`, `nanobanana_edit` e `chatgpt_image`.
 - Campo `tool` em cada linha de `calls.jsonl` (linhas antigas sem o campo contam como `generate_image`).
+- NanoBanana: sessão quente ([ADR 0012](docs/decisions/0012-sessao-quente-do-flow.md)). O Chrome e a aba do projeto
+  ficam abertos entre chamadas, compartilhados por todos os processos `serve`, com o lock do perfil e o PID validado
+  antes de conectar ou sinalizar. Detalhes:
+  - estado em `flow-browser.json` (0600) e passo `reuse` em `calls.jsonl`;
+  - fecham sozinhos depois de `AZAM_IMAGES_FLOW_IDLE_SECONDS` (padrão 300; `0` desliga), na saída do `serve`, em
+    toda falha e antes de `login --nanobanana`;
+  - `nanobanana_status` ganha o campo aditivo `warm_browser`.
 
 ### Changed
 
+- NanoBanana (Google Flow): interação humana ([registro](docs/2026-12-11-nanobanana-humano-desempenho.md)). O cursor
+  desliza em trajetória (≥ 6 `mouseMoved`) até um ponto sorteado dentro do elemento, pausa, segura o botão 50–95 ms e
+  solta, com pausa de reação antes dos cliques deliberados. A rolagem é só por `mouseWheel` (fallback por script
+  registrado). O aviso "download concluído" é dispensado por clique em "Dispensar" (`toast_dismiss`) e a espera fixa de
+  400 ms do hover do bloco saiu. No submenu de download, o cursor entra reto pela linha de "Fazer o download" antes de
+  ir ao tamanho: uma curva por cima de outra linha fechava o submenu. `AZAM_IMAGES_HUMAN_SEED` fixa o sorteio nos
+  testes. O GPT não muda.
 - Envio confirmado por sinal (composer vazio, URL `/c/`, Stop ou turno novo), com Enter uma vez como fallback e
   nunca reenvio; erros `send_disabled`, `send_ignored` e `composer_stuck` (#1).
 - README reescrito; `LICENSE` e `NOTICE` com o copyright do dono e a origem correta do código derivado.

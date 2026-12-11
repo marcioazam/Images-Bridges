@@ -23,11 +23,28 @@ flowchart LR
 
 Um processo `serve` por cliente e dois provedores ([ADR-0011](decisions/0011-provedor-nanobanana-google-flow.md)):
 **GPT** (`generate_image`, `bridge_status`, chatgpt.com) e **NanoBanana** (`generate_image_nanobanana`,
-`nanobanana_status`, Google Flow, projeto em `AZAM_IMAGES_FLOW_URL`). Cada chamada abre um Chrome novo com o perfil
-dedicado do seu provedor, faz o fluxo e fecha o Chrome (o grupo de processos inteiro). Cada perfil tem o seu lock:
-duas chamadas do mesmo provedor fazem fila, uma de cada pode rodar ao mesmo tempo
+`nanobanana_status`, Google Flow, projeto em `AZAM_IMAGES_FLOW_URL`). Cada perfil tem o seu lock: duas chamadas do
+mesmo provedor fazem fila, uma de cada pode rodar ao mesmo tempo
 ([ADR-0004](decisions/0004-perfil-chrome-dedicado-com-lock.md)). O servidor também expõe os prompts MCP
 `nanobanana_image`, `nanobanana_edit` e `chatgpt_image`.
+
+Ciclo de vida do Chrome:
+- **GPT:** cada chamada abre um Chrome novo com o perfil dedicado, faz o fluxo e fecha o Chrome (o grupo de processos
+  inteiro).
+- **NanoBanana:** usa a sessão quente ([ADR-0012](decisions/0012-sessao-quente-do-flow.md)).
+  - Depois de uma chamada com sucesso, o Chrome e a aba do projeto ficam abertos, e `flow-browser.json` (0600, fora do
+    perfil) registra PID, porta, último uso e posição do cursor.
+  - A próxima chamada, deste ou de outro processo `serve`, se conecta à mesma aba com o lock do perfil (passo `reuse`).
+    Antes de conectar ou sinalizar qualquer PID do arquivo, confere se ele está vivo, se lidera o próprio grupo e se
+    tem o `--user-data-dir` do perfil do Flow.
+  - Erro, timeout ou cancelamento fecham o Chrome e apagam o estado.
+  - Cada `serve` roda um fechador que, com o lock livre, fecha o Chrome depois de `AZAM_IMAGES_FLOW_IDLE_SECONDS`
+    (padrão 300) sem uso.
+  - Ao sair (EOF, SIGTERM, SIGINT), o `serve` fecha o navegador quente se nenhuma chamada o estiver usando.
+  - Com `AZAM_IMAGES_FLOW_IDLE_SECONDS=0`, vale o ciclo do GPT.
+- **Cliques no Flow:** são humanos (`src/browser/human.rs`): o cursor anda por uma trajetória, pousa dentro do
+  elemento, pausa e segura o botão. A rolagem é pela roda do mouse (regras em
+  [flow-element-map.md](flow-element-map.md)).
 
 ## Fluxo de `generate_image`
 
@@ -61,16 +78,17 @@ Mesma medição por passo. A linha de `calls.jsonl` traz `"tool": "generate_imag
 | --- | --- | --- |
 | `validate` | prompt, prazo, opções por modelo, paths e `AZAM_IMAGES_FLOW_URL` configurada, antes de qualquer efeito | `validation` |
 | `lock` | `flock` no `flow-profile.lock`, esperando dentro do prazo | `busy` |
-| `chrome_start`, `page_load` | Xvfb, Chrome com `flow-profile/`, CDP e a URL do projeto | `xvfb_unavailable`, `chrome_start`, `timeout` |
+| `chrome_start`, `page_load` | Xvfb, Chrome com `flow-profile/`, CDP e a URL do projeto (só na partida a frio) | `xvfb_unavailable`, `chrome_start`, `timeout` |
+| `reuse` | sessão quente: valida o PID de `flow-browser.json`, conecta na aba do projeto (navega se saiu dele), Escape e cursor restaurado; se a aba não responde, fecha e parte a frio na mesma chamada | — |
 | `login_check` | logado (composer do projeto) ou não (`/about`, accounts.google.com, "Sign in"), até 25 s | `login_required`, `element_not_found` |
 | `prepare` | desliga o Agente do Flow, limpa rascunho e chips | `element_not_found` |
 | `attach` | sobe as referências pelo seletor interceptado, aceita os direitos uma vez, inclui os chips | `attach_failed` |
 | `settings` | abre o painel, escolhe modo Imagem, modelo, proporção, resolução, raciocínio e quantidade e relê tudo | `element_not_found`, `internal` |
-| `baseline` | ids da grade com duas leituras iguais a 700 ms | — |
+| `baseline` | ids da grade com duas leituras iguais a 700 ms; numa aba reusada carregada há mais de 5 s, uma leitura só | — |
 | `type`, `send` | digita com `Input.insertText`; clique, sinal (composer vazio, bloco pendente ou id novo) e Enter uma vez, nunca reenvia | `send_disabled`, `send_ignored` |
 | `wait` | ids novos que não são uploads; para na quantidade, num parcial após 3 leituras paradas, em texto de falha ou 45 s sem bloco | `timeout`, `no_image` |
-| `download`, `save` | menu do bloco → original/2K/4K por eventos de download do CDP (sem menu: imagem mostrada com `=s0`); confere os bytes e grava em `out/` | `download_invalid`, `element_not_found` |
-| `close` | fecha o Chrome, apaga `flow-work/<uuid>/` e solta o lock | — |
+| `download`, `save` | menu do bloco → original/2K/4K por eventos de download do CDP (sem menu: imagem mostrada com `=s0`); entre duas imagens, dispensa o aviso "download concluído"; confere os bytes e grava em `out/` | `download_invalid`, `element_not_found` |
+| `close` | sucesso com sessão quente: solta a conexão CDP, grava último uso e cursor e deixa o Chrome aberto; falha: fecha o Chrome e apaga o estado. Sempre apaga `flow-work/<uuid>/` e solta o lock | — |
 
 ## Localização de elementos
 
@@ -91,7 +109,7 @@ mais Enter e Escape): [flow-element-map.md](flow-element-map.md).
 | `src/config.rs` | variáveis `AZAM_IMAGES_*`, paths dos dois perfis e validação de URL |
 | `src/status.rs` | snapshot sem efeitos de `bridge_status` e `nanobanana_status` (filtrado por tool) |
 | `src/map.rs` | subcomando `map` e o mapeamento usado por `check_ui` |
-| `src/browser/` | Chrome (`process.rs`), cliente CDP (`cdp.rs`), árvore ARIA (`ax.rs`), Xvfb (`xvfb.rs`), sessão (`mod.rs`) |
+| `src/browser/` | Chrome (`process.rs`), cliente CDP (`cdp.rs`), árvore ARIA (`ax.rs`), Xvfb (`xvfb.rs`), sessão e sessão quente (`mod.rs`), estado e fechador da sessão quente (`warm.rs`), cursor e roda humanos (`human.rs`) |
 | `src/chatgpt/` | fluxo (`flow.rs`), composer e envio (`compose.rs`), registro de elementos (`selectors.rs`, `locate.rs`), opções e anexos (`options.rs`), download (`download.rs`) |
 | `src/flow/` | fluxo do Google Flow: geração e espera (`generate.rs`), painel (`settings.rs`), elementos (`selectors.rs`), opções (`options.rs`), referências (`upload.rs`), download (`download.rs`) |
 | `src/telemetry/` | tipos de erro (`error.rs`), passos e spans (`trace.rs`), `calls.jsonl` (`calls.rs`), artefatos (`artifacts.rs`), OTLP (`otel.rs`), `report` (`report.rs`) |
@@ -104,6 +122,7 @@ mais Enter e Escape): [flow-element-map.md](flow-element-map.md).
 | `$AZAM_IMAGES_HOME/profile.lock` | lock do perfil do GPT | — |
 | `$AZAM_IMAGES_HOME/flow-profile/` | perfil do Chrome com a sessão do Google (Flow) | 0700 |
 | `$AZAM_IMAGES_HOME/flow-profile.lock` | lock do perfil do NanoBanana | — |
+| `$AZAM_IMAGES_HOME/flow-browser.json` | sessão quente do NanoBanana: PID, grupo, porta CDP, início, último uso e cursor do Chrome aberto; escrita atômica, sempre sob o lock; apagado quando o Chrome fecha | 0600 |
 | `$AZAM_IMAGES_HOME/flow-work/<uuid>/` | referências com nome único e downloads de uma chamada; apagado no fim | 0700 |
 | `$AZAM_IMAGES_HOME/out/` | imagens geradas | dir 0700, arquivos 0600 |
 | `$XDG_STATE_HOME/azam-images-bridge/logs/` | JSON diário por passo, 14 arquivos | — |
@@ -121,4 +140,8 @@ mais Enter e Escape): [flow-element-map.md](flow-element-map.md).
   `https://flow.google.com/project/<id>` ou `http://127.0.0.1:<porta>` (valor inválido impede o `serve`; o ID do
   projeto nunca entra no repositório, que é público); `map --open` recusa outros esquemas.
 - **Página**: o conteúdo do chatgpt.com e do Flow é dado, não instrução; o download confere o formato pelos bytes.
+- **Estado da sessão quente** (`flow-browser.json`): não é confiável. Um PID só é conectado ou sinalizado depois de
+  `is_browser` confirmar que ele está vivo, que lidera o próprio grupo e que tem o `--user-data-dir` do perfil do Flow
+  como argumento inteiro. PID 0, 1 e negativos nunca são sinalizados. A porta CDP (`127.0.0.1`, sem autenticação)
+  fica aberta enquanto a sessão está quente (ADR-0012).
 - **Saída**: arquivos privados por padrão; a cópia em `output_dir` é 0644 porque o usuário pediu o arquivo lá.

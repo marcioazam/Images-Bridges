@@ -23,6 +23,9 @@ const FLOW_PROJECT_PREFIX: &str = "https://flow.google.com/project/";
 const DEFAULT_CHROME: &str = "/usr/bin/google-chrome";
 const DEFAULT_DISPLAY: &str = ":94";
 const DEFAULT_XVFB_WAIT_S: u64 = 10;
+/// How long the NanoBanana browser stays open after the last call (ADR 0012).
+const DEFAULT_FLOW_IDLE_S: u64 = 300;
+const MAX_FLOW_IDLE_S: u64 = 3600;
 const HOME_RELATIVE: &str = ".local/share/azam-images-bridge";
 
 #[derive(Debug, Clone)]
@@ -35,6 +38,9 @@ pub struct Config {
     pub xvfb_wait: Duration,
     /// Google Flow project of the NanoBanana tools (`AZAM_IMAGES_FLOW_URL`); `None` = unset.
     pub flow_url: Option<String>,
+    /// Idle time before the warm NanoBanana browser closes (`AZAM_IMAGES_FLOW_IDLE_SECONDS`);
+    /// zero turns the warm session off: Chrome closes at the end of every call.
+    pub flow_idle: Duration,
 }
 
 impl Config {
@@ -47,6 +53,9 @@ impl Config {
             display: validate_display(env::var("AZAM_IMAGES_DISPLAY").ok().as_deref())?,
             xvfb_wait: validate_xvfb_wait(env::var("AZAM_IMAGES_XVFB_WAIT").ok().as_deref())?,
             flow_url: validate_flow_url(env::var("AZAM_IMAGES_FLOW_URL").ok().as_deref())?,
+            flow_idle: validate_flow_idle(
+                env::var("AZAM_IMAGES_FLOW_IDLE_SECONDS").ok().as_deref(),
+            )?,
         })
     }
 
@@ -186,6 +195,19 @@ pub fn validate_xvfb_wait(value: Option<&str>) -> Result<Duration, String> {
     }
 }
 
+/// Whole seconds from 0 (warm session off) to 3600; `None` gives 300.
+pub fn validate_flow_idle(value: Option<&str>) -> Result<Duration, String> {
+    let Some(text) = value else {
+        return Ok(Duration::from_secs(DEFAULT_FLOW_IDLE_S));
+    };
+    match text.parse::<u64>() {
+        Ok(seconds) if seconds <= MAX_FLOW_IDLE_S => Ok(Duration::from_secs(seconds)),
+        _ => Err(format!(
+            "AZAM_IMAGES_FLOW_IDLE_SECONDS must be between 0 and {MAX_FLOW_IDLE_S} seconds, got {text:?}"
+        )),
+    }
+}
+
 #[allow(dead_code)] // used by the MCP tool (task 7)
 /// Returns the trimmed prompt and the timeout, or the rejection message (before any Chrome).
 pub fn validate_request(prompt: &str, timeout: Option<u64>) -> Result<(String, Duration), String> {
@@ -300,6 +322,7 @@ mod tests {
             display: DEFAULT_DISPLAY.to_owned(),
             xvfb_wait: Duration::from_secs(1),
             flow_url: None,
+            flow_idle: Duration::from_secs(300),
         };
         assert_eq!(config.flow_login_url(), "https://flow.google.com/");
         config.flow_url = Some("https://flow.google.com/project/p".to_owned());
@@ -339,6 +362,22 @@ mod tests {
         );
         for bad in ["", "0", "61", "-1", "x", "1.5"] {
             assert!(validate_xvfb_wait(Some(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn flow_idle_defaults_to_five_minutes_and_zero_turns_it_off() {
+        let seconds = |value| validate_flow_idle(value).map(|idle| idle.as_secs());
+        assert_eq!(seconds(None), Ok(300));
+        assert_eq!(seconds(Some("0")), Ok(0));
+        assert_eq!(seconds(Some("1")), Ok(1));
+        assert_eq!(seconds(Some("3600")), Ok(3600));
+        for bad in ["", "3601", "-1", "x", "1.5", " 60", "60s"] {
+            let error = seconds(Some(bad)).unwrap_err();
+            assert!(
+                error.contains("AZAM_IMAGES_FLOW_IDLE_SECONDS"),
+                "{bad}: {error}"
+            );
         }
     }
 }

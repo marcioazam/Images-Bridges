@@ -15,7 +15,7 @@ O fixture imita o chatgpt.com e aceita modos por query, combináveis por vírgul
 (`GET /__sent`) para provar que nada foi reenviado.
 
 O fixture do Flow responde em `/flow?mode=…` (`tests/common/mod.rs::flow_url`): `ok`, `logged_out`, `agent`, `video`,
-`dirty`, `detail`, `fail`, `partial`, `snackfail`, `ignoreclick`, `deaf`, `nomenu`, `nocss`, `slow`, `latetiles`, e
+`dirty`, `detail`, `fail`, `partial`, `snackfail`, `ignoreclick`, `deaf`, `nomenu`, `nocss`, `slow`, `latetiles`, `scrolled`, e
 `delay=<ms>` para o tempo de geração. Cada envio aceito manda as configurações vistas pela página em
 `/__sent?d=<json>` (`SENT_PAYLOADS`), e os testes conferem modelo, proporção, grupos, modo, agente e chips no que
 foi enviado. Imagens falsas: `/flow-img/*` (512 px) e `/flow-dl/<id>-<1K|2K|4K>.png` (download).
@@ -25,9 +25,38 @@ Em todos os modos, o fixture reproduz as armadilhas de clique medidas no Flow re
 - Cada menu abre com 30 ms opaco e com a animação de saída ainda ativa.
 - Depois o menu cresce a partir de opacidade 0, com `mat-menu-panel-animating` (`pointer-events: none`).
 - Um press que cai nessas janelas se perde.
-- Cada download mostra por 1,5 s um toast que cobre o "Mais opções" dos blocos da primeira linha.
+- Cada download mostra por 8 s um toast (`mat-snack-bar-container`) que cobre a primeira linha de blocos até alguém
+  clicar em "Dispensar".
+- Os botões do bloco (`.hotbar`, com o "Mais opções") têm opacidade 0 e só aparecem com o hover (transição de 200 ms).
 
 Um clique sem o teste de ponto falha em quase toda a suíte.
+
+O fixture do Flow também grava a entrada, para conferir a interação humana (A6–A8 do
+[registro de 2026-12-11](2026-12-11-nanobanana-humano-desempenho.md)):
+- Cada clique, evento de roda e scroll programático (`scrollIntoView`, `scrollTop=`, `scrollTo`, `scrollBy`) vai em
+  `/__input?d=<json>` (`INPUT_EVENTS` em `tests/common/mod.rs`, ao lado do `SENT_PAYLOADS`).
+- O registro do clique traz `moves` (eventos `mousemove` desde o clique anterior), `held` (ms entre `mousedown` e
+  `mouseup`), `fx` e `fy` (onde caiu, em fração da caixa do alvo), `glide` e `rest` (ms de trajetória e de repouso) e
+  `at`.
+- O modo `scrolled` abre a grade rolada para longe, com 40 blocos antigos, e a rola de novo a cada bloco gerado: só a
+  roda do mouse a traz de volta.
+- O menu do bloco tem as linhas reais, contíguas, de 40 px, e o submenu de download abre à direita, na altura do
+  gatilho. Como no Angular Material, o hover de outra linha fecha o submenu e grava `submenu_closed` no `/__input`
+  (S9).
+- `tests/flow/human.rs` confere faixas, não valores exatos. As linhas `MEASURE …` (passo `download` de 2 imagens,
+  duração da geração padrão e uma por clique) saem no stderr com `--nocapture`.
+- `AZAM_IMAGES_HUMAN_SEED=<número ou texto>` fixa o sorteio das pausas e trajetórias para reproduzir uma falha.
+- `tests/flow/warm.rs` cobre a sessão quente ([ADR-0012](decisions/0012-sessao-quente-do-flow.md)):
+  - reuso na segunda chamada (passo `reuse`, mesmo PID);
+  - fechamento por ociosidade com `AZAM_IMAGES_FLOW_IDLE_SECONDS=2`;
+  - falha que fecha e apaga o estado;
+  - EOF e SIGTERM sem órfão;
+  - dois processos `serve` dividindo um Chrome;
+  - estado que aponta um PID estranho (nunca sinalizado), aba que não responde (troca na mesma chamada) e `0` (fecha
+    a cada chamada);
+  - `warm_browser` no status.
+- A suíte roda com o padrão de produção (quente, 300 s). Cada teste solta o cliente no fim, e o `serve` fecha o
+  navegador quente ao sair: nenhum Chrome passa de um teste para o outro.
 
 ## Gate
 
