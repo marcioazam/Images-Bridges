@@ -229,12 +229,15 @@ Lacunas:
       - `RUSTC_WRAPPER=` (vazio), que desliga o `sccache`. O servidor dele, compartilhado e com `oom_score_adj` 500,
         foi morto por OOM umas 20 vezes entre 03:20 e 04:10, e cada morte quebra as compilações em curso. O cache do
         `target/` do próprio cargo continua valendo.
-    - **Janela para começar.** Nenhuma morte por OOM no `journalctl -k` nos últimos 5 min, `MemAvailable` ≥ 5 GiB e
-      `MemAvailable` + `SwapFree` ≥ 8 GiB, em 3 amostras seguidas de 20 em 20 s.
+    - **Janela para começar.** Nenhuma morte por OOM no `journalctl -k` nos últimos 5 min, `MemAvailable` ≥ 4 GiB e
+      `MemAvailable` + `SwapFree` ≥ 5 GiB, em 2 amostras seguidas de 20 em 20 s. O gate precisa de uns 2 GiB.
       - As tempestades de OOM vieram às 03:22, 03:27, 03:37, 03:39–03:46, 04:02 e 04:07–04:08. Só um intervalo
         passou de 15 min, que é a duração do gate.
-      - Os critérios mais rígidos (10 min sem OOM, 6 a 8 GiB) não abriam janela. Uma tentativa que falha só custa
-        tempo, porque o gate é a primeira vítima do OOM e não ameaça as outras cargas.
+      - Os critérios mais rígidos não abriam janela: 10 min sem OOM com 6 a 8 GiB, e depois 5 min com 5 GiB e 8 GiB
+        contando a swap. Em 74 amostras das 03:51 às 04:19, a swap livre ficou quase sempre abaixo de 2 GiB e a RAM
+        disponível oscilou entre 1 e 10 GiB.
+      - Uma tentativa que falha só custa tempo, porque o gate é a primeira vítima do OOM e não ameaça as outras
+        cargas.
     - **Script.** `~/.cache/azam-images-bridge/gate-when-quiet.sh` faz a espera só lendo `/proc/meminfo` e o journal.
       Depois roda `git-deliver gate --check gate=scripts/gate.sh`.
     - **Nova tentativa só com OOM comprovado**, até 6 tentativas em 8 h. Conta como comprovado:
