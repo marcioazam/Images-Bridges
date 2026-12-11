@@ -15,7 +15,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # io-util: the minimal HTTP read of Chrome's /json endpoints in process.rs.
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "process", "signal", "io-std", "io-util", "fs"] }
 futures-util = "0.3"
-tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 nix = { version = "0.30", default-features = false, features = ["fs", "signal", "process"] }
 jiff = "0.2"
 base64 = "0.22"
