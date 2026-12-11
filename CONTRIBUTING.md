@@ -39,8 +39,9 @@ Linux com systemd de usuário, Google Chrome em `/usr/bin/google-chrome`, Xvfb, 
   automação viola os termos da OpenAI ([ADR 0009](docs/decisions/0009-risco-tos-aceito-uso-sob-demanda.md)). O CI nunca os roda.
 - Nada de segredo, cookie, `chrome-profile/`, prompt real ou DOM com dados de conversa no repositório: o gitleaks roda
   no gate e no CI. Artefatos em `docs/evidence/` passam por revisão e têm IDs sensíveis zerados.
-- Limites de estrutura: cada arquivo de código ≤ 800 linhas, ≤ 7 arquivos de código por diretório. `src/flow/` e
-  `tests/contract/` estão em 7 arquivos: um arquivo novo ali exige um subdiretório.
+- Limites de estrutura: cada arquivo de código ≤ 800 linhas, ≤ 7 arquivos de código por diretório. `src/browser/`,
+  `src/chatgpt/`, `src/flow/`, `src/telemetry/`, `tests/contract/` e `tests/flow/` estão em 7 arquivos: um arquivo novo
+  ali exige um subdiretório.
 - Cobertura ≥ 80% de linhas por arquivo de `src/`, medida com a suíte de fixture.
 - Dependência nova: justificada no PR, licença na allowlist de `deny.toml`, `Cargo.lock` atualizado e revisado.
 - Código de terceiros entra com origem, commit e licença no `NOTICE`.

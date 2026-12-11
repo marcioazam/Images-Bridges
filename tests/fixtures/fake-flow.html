@@ -2,15 +2,18 @@
 <html lang="pt-BR"><head><meta charset="utf-8"><title>Fake Flow</title>
 <!-- Imitates the Google Flow project page mapped on 2026-12-11 (docs/flow-element-map.md).
      Modes (query `mode`, comma-separated): ok, logged_out, agent, video, dirty, detail, fail,
-     partial, snackfail, ignoreclick, deaf, nomenu, nocss, slow, latetiles; `delay` (ms) sets the
-     generation length. Every accepted send fetches `/__sent?d=<settings json>` once. -->
+     partial, snackfail, ignoreclick, deaf, nomenu, nocss, slow, latetiles, scrolled; `delay` (ms)
+     sets the generation length. Every accepted send fetches `/__sent?d=<settings json>` once.
+     The input recorder fetches `/__input?d=<json>` per click, wheel event and scripted scroll;
+     `scrolled` = 40 old tiles, the grid scrolled to the end and again after each new tile. -->
 <style>
   body { font-family: sans-serif; margin: 0; }
   cdk-virtual-scroll-viewport { display: block; height: 420px; overflow: auto; padding: 8px; }
   .grid { display: flex; flex-wrap: wrap; gap: 8px; }
   flow-image-tile { display: block; width: 150px; min-height: 150px; border: 1px solid #aaa; position: relative; }
   flow-image-tile img { width: 150px; height: 150px; display: block; }
-  .hotbar { position: absolute; top: 2px; right: 2px; }
+  .hotbar { position: absolute; top: 2px; right: 2px; opacity: 0; transition: opacity 200ms; }
+  flow-image-tile:hover .hotbar { opacity: 1; }
   .bar { position: fixed; left: 40px; right: 40px; bottom: 20px; border: 1px solid #888; padding: 8px; display: flex; gap: 6px; align-items: center; background: #fff; }
   [role="textbox"] { flex: 1; min-height: 28px; outline: 1px solid #ccc; }
   .cdk-overlay-pane { position: fixed; background: #fff; border: 1px solid #555; padding: 6px; display: flex; flex-direction: column; gap: 4px; z-index: 10; }
@@ -23,6 +26,12 @@
   #modelmenu, #aspectmenu { left: 720px; bottom: 90px; width: 260px; }
   #picker { left: 40px; bottom: 90px; width: 300px; }
   #tilemenu, #dlmenu { width: 220px; }
+  /* Real tile menu (2026-12-11 probe): contiguous 40 px rows, the download submenu opening at the
+     trigger's right on its row, 16 px top padding, 36 px items every 52 px. */
+  #tilemenu [role=menu], #dlmenu [role=menu] { display: flex; flex-direction: column; }
+  #tilemenu [role=menuitem] { height: 40px; margin: 0; text-align: left; }
+  #dlmenu [role=menu] { padding-top: 16px; gap: 16px; }
+  #dlmenu [role=menuitem] { height: 36px; text-align: left; }
   mat-dialog-container { position: fixed; left: 300px; top: 100px; background: #fff; border: 2px solid #000; padding: 12px; z-index: 20; display: block; }
   mat-snack-bar-container { position: fixed; left: 300px; top: 20px; background: #333; color: #fff; padding: 8px; display: block; }
   mat-snack-bar-container.toast { left: 0; right: 0; top: 0; height: 56px; z-index: 30; }
@@ -61,7 +70,7 @@
   <div id="assets" role="listbox"></div>
   <div id="detail" hidden><button type="button" class="detail-add-to-prompt-btn" id="include">Incluir no comando</button></div>
 </div>
-<div id="tilemenu" class="cdk-overlay-pane" hidden><div role="menu"><button role="menuitem" id="dlitem"><mat-icon>download</mat-icon>Fazer o download</button><button role="menuitem"><mat-icon>favorite</mat-icon>Favorito</button></div></div>
+<div id="tilemenu" class="cdk-overlay-pane" hidden><div role="menu"><button role="menuitem"><mat-icon>favorite</mat-icon>Favorito</button><button role="menuitem"><mat-icon>add_2</mat-icon>Incluir no comando</button><button role="menuitem" id="dlitem" aria-haspopup="menu"><mat-icon>download</mat-icon>Fazer o download</button><button role="menuitem"><mat-icon>content_copy</mat-icon>Copiar</button><button role="menuitem"><mat-icon>edit</mat-icon>Renomear</button><button role="menuitem"><mat-icon>share</mat-icon>Compartilhar</button></div></div>
 <div id="dlmenu" class="cdk-overlay-pane" hidden><div role="menu" id="sizes"></div></div>
 <script>
 (() => {
@@ -75,6 +84,32 @@
   const RATIOS = [['8:1', 'Banner largo'], ['4:1', 'Panorâmica'], ['21:9', 'Cinema'], ['16:9', 'Widescreen'], ['3:2', 'Foto'], ['4:3', 'TV'], ['5:4', 'Impressão'], ['1:8', 'Arranha-céu'], ['1:4', 'Banner alto'], ['9:16', 'Stories'], ['2:3', 'Pôster'], ['3:4', 'Retrato'], ['4:5', 'Redes sociais'], ['1:1', 'Perfil']];
   const state = { model: 'Nano Banana 3', ratio: '16:9', mode: 'image', res: '2k', think: 'Alto', qty: 'x2', consented: false, sent: 0 };
   window.__flow = state;
+
+  // Input recorder: every click, wheel event and programmatic scroll is posted to `/__input`.
+  // A click carries the `mousemove`s since the previous click, how long the button was held
+  // (mouseup.timeStamp - mousedown.timeStamp), where it landed relative to the target's box, how
+  // long the cursor path lasted (`glide`) and rested before the press (`rest`), in ms.
+  const note = (record) => fetch('/__input?d=' + encodeURIComponent(JSON.stringify(record)), { keepalive: true }).catch(() => {});
+  let moves = 0, pressedAt = 0, firstMove = 0, lastMove = 0;
+  document.addEventListener('mousemove', (event) => { if (!moves) firstMove = event.timeStamp; lastMove = event.timeStamp; moves += 1; }, true);
+  document.addEventListener('mousedown', (event) => { pressedAt = event.timeStamp; }, true);
+  document.addEventListener('mouseup', (event) => {
+    const target = event.target.closest?.('button, a, [role=textbox]') || event.target;
+    const r = target.getBoundingClientRect();
+    note({ kind: 'click', target: (target.getAttribute('aria-label') || target.textContent || '').trim().slice(0, 40), moves, held: event.timeStamp - pressedAt, fx: (event.clientX - r.left) / r.width, fy: (event.clientY - r.top) / r.height, glide: lastMove - firstMove, rest: pressedAt - lastMove, at: Math.round(event.timeStamp) });
+    moves = 0;
+  }, true);
+  document.addEventListener('wheel', () => note({ kind: 'wheel' }), { capture: true, passive: true });
+  // Scripted scrolling (scrollIntoView, scrollTop=, scrollTo, scrollBy) is counted; the page's own
+  // scrolling below goes through the native setter.
+  const scripted = (via) => note({ kind: 'scripted_scroll', via });
+  const nativeTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+  Object.defineProperty(Element.prototype, 'scrollTop', { ...nativeTop, set(value) { scripted('scrollTop'); nativeTop.set.call(this, value); } });
+  for (const name of ['scrollIntoView', 'scrollTo', 'scrollBy']) {
+    const native = Element.prototype[name];
+    Element.prototype[name] = function (...args) { scripted(name); return native.apply(this, args); };
+  }
+  const scrollGrid = (top) => nativeTop.set.call(document.querySelector('cdk-virtual-scroll-viewport'), top);
 
   if (has('logged_out')) {
     history.replaceState(null, '', '/about?returnUrl=%2Fproject%2Fx');
@@ -182,7 +217,10 @@
     });
     return el;
   }
-  const oldTiles = () => { for (const n of [1, 2]) $('grid').append(tile(`old-${n}`, `Imagem antiga ${n}`, `/flow-img/old-${n}.png`)); };
+  const oldTiles = () => {
+    for (let n = 1; n <= (has('scrolled') ? 40 : 2); n += 1) $('grid').append(tile(`old-${n}`, `Imagem antiga ${n}`, `/flow-img/old-${n}.png`));
+    if (has('scrolled')) scrollGrid(99999);
+  };
   if (has('latetiles')) setTimeout(oldTiles, 500); else oldTiles();
 
   $('dlitem').addEventListener('click', () => {
@@ -203,14 +241,24 @@
     });
     openMenu('dlmenu');
   });
-  // The real download toast covers the top-right tiles' menu buttons for ~5.5 s; this one
-  // covers the whole first row for 1.5 s.
+  // Angular Material closes an open submenu as soon as the pointer enters another item of its
+  // parent menu (real Flow, 2026-12-11 probe: a direct path to "4K" crossed "Copiar" and closed it).
+  for (const item of $('tilemenu').querySelectorAll('[role=menuitem]:not(#dlitem)')) {
+    item.addEventListener('mouseenter', () => {
+      if ($('dlmenu').hidden) return;
+      $('dlmenu').hidden = true;
+      note({ kind: 'submenu_closed', by: item.textContent.trim() });
+    });
+  }
+  // The real download toast covers the top-right tiles' menu buttons for ~5.5 s; this one covers
+  // the whole first row for 8 s unless "Dispensar" is clicked.
   function toast(message) {
     const bar = document.createElement('mat-snack-bar-container');
     bar.className = 'toast';
     bar.innerHTML = `${icon('check_circle')} ${message} <button type="button">Dispensar</button>`;
+    bar.querySelector('button').addEventListener('click', () => bar.remove());
     document.body.append(bar);
-    setTimeout(() => bar.remove(), 1500);
+    setTimeout(() => bar.remove(), 8000);
   }
 
   // References: picker, native chooser, one-time rights dialog, "Enviando" then ready.
@@ -283,6 +331,7 @@
         if (has('fail') || (has('partial') && n === 1)) { pending.innerHTML = `${icon('warning')} Falha na geração. Tente outro comando.`; return; }
         const id = uuid();
         pending.replaceWith(tile(id, `Gerada ${n + 1}`, `/flow-img/${id}.png`));
+        if (has('scrolled')) scrollGrid(400);
       }, delay + n * 200);
     }
   }

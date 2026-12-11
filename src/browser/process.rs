@@ -23,7 +23,12 @@ use tracing::info;
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const TERMINATE_GRACE: Duration = Duration::from_secs(3);
 /// Time for Chrome to flush cookies and stop its helpers after SIGTERM.
-const LEADER_CLOSE_GRACE: Duration = Duration::from_secs(10);
+pub const LEADER_CLOSE_GRACE: Duration = Duration::from_secs(10);
+/// The same when the process is leaving and its client waits for it (`CLEAN_EXIT_WAIT` in the
+/// tests is 15 s: this plus the two `TERMINATE_GRACE` steps must fit).
+pub const EXIT_LEADER_GRACE: Duration = Duration::from_secs(5);
+/// Tries at an endpoint of a browser that is already running.
+const ENDPOINT_ATTEMPTS: u32 = 3;
 
 pub fn ensure_private_dir(path: &Path) -> Result<(), String> {
     DirBuilder::new()
@@ -141,15 +146,37 @@ fn browser_command(options: &LaunchOptions<'_>) -> Command {
 }
 
 pub fn terminate_process_group(child: &mut Child) {
-    let Ok(pgid) = i32::try_from(child.id()) else {
+    terminate_child_group(child, LEADER_CLOSE_GRACE);
+}
+
+/// SIGTERM to the leader first, then the whole group, then SIGKILL; `leader_grace` is how long
+/// the leader gets to shut down on its own.
+pub fn terminate_child_group(child: &mut Child, leader_grace: Duration) {
+    terminate_group(child.id(), leader_grace, || {
+        matches!(child.try_wait(), Ok(Some(_)))
+    });
+}
+
+/// The same for a browser this handle does not own (another process launched it, or this one
+/// in an earlier call): its leader is gone once it no longer runs or only waits to be reaped.
+pub fn terminate_foreign_group(pid: u32, leader_grace: Duration) {
+    let Ok(running) = i32::try_from(pid) else {
+        return;
+    };
+    terminate_group(pid, leader_grace, || !process_alive(running));
+}
+
+fn terminate_group(leader: u32, leader_grace: Duration, mut leader_gone: impl FnMut() -> bool) {
+    // Never signal the caller's own group (0), init or a negative id.
+    let Some(pgid) = i32::try_from(leader).ok().filter(|pgid| *pgid > 1) else {
         return;
     };
     let group = Pid::from_raw(pgid);
     // Only the browser gets SIGTERM: it shuts its helpers down after flushing the cookie store.
     let _ = kill(group, Signal::SIGTERM);
-    let deadline = std::time::Instant::now() + LEADER_CLOSE_GRACE;
+    let deadline = std::time::Instant::now() + leader_grace;
     while std::time::Instant::now() < deadline {
-        if matches!(child.try_wait(), Ok(Some(_))) {
+        if leader_gone() {
             let _ = killpg(group, Signal::SIGKILL);
             return;
         }
@@ -160,11 +187,17 @@ pub fn terminate_process_group(child: &mut Child) {
     let _ = killpg(group, Signal::SIGKILL);
     let kill_deadline = std::time::Instant::now() + TERMINATE_GRACE;
     while std::time::Instant::now() < kill_deadline {
-        if matches!(child.try_wait(), Ok(Some(_))) {
+        if leader_gone() {
             return;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// The process runs: it exists and is not a zombie waiting for its parent.
+fn process_alive(pid: i32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| !stat.rsplit(") ").next().unwrap_or("").starts_with('Z'))
 }
 
 /// True when a command line names `profile` itself or a path inside it. Chrome rewrites its
@@ -211,12 +244,7 @@ pub fn sweep_profile(profile: &Path) -> usize {
         }
     }
     let deadline = std::time::Instant::now() + TERMINATE_GRACE;
-    while std::time::Instant::now() < deadline
-        && killed.iter().any(|pid| {
-            fs::read_to_string(format!("/proc/{pid}/stat"))
-                .is_ok_and(|stat| !stat.rsplit(") ").next().unwrap_or("").starts_with('Z'))
-        })
-    {
+    while std::time::Instant::now() < deadline && killed.iter().any(|pid| process_alive(*pid)) {
         std::thread::sleep(Duration::from_millis(50));
     }
     killed.len()
@@ -327,9 +355,41 @@ pub async fn wait_for_json<T: for<'de> Deserialize<'de>>(
 
 const EARLY_EXIT_WARNING: Duration = Duration::from_secs(3);
 
-/// Opens `url` with the profile of `paths` on the current desktop for a manual sign-in.
-pub async fn run_login(config: &Config, paths: &Paths, url: &str) -> Result<(), String> {
+/// An endpoint of a browser that is already running (a few tries: the machine may be slow, and
+/// a miss here costs a relaunch); `wait_for_json` is the one for a browser that is still starting.
+pub(super) async fn get_json<T: for<'de> Deserialize<'de>>(
+    port: u16,
+    path: &str,
+) -> Result<T, String> {
+    let mut last_error = String::new();
+    for attempt in 0..ENDPOINT_ATTEMPTS {
+        if attempt > 0 {
+            sleep(Duration::from_millis(200)).await;
+        }
+        match http_get_json(port, path).await {
+            Ok(body) => {
+                return serde_json::from_slice::<T>(&body)
+                    .map_err(|error| format!("Could not parse browser CDP response: {error}"));
+            }
+            Err(error) => last_error = error,
+        }
+    }
+    Err(format!("Browser CDP did not answer {path}: {last_error}"))
+}
+
+/// Opens `url` with the profile of `paths` on the current desktop for a manual sign-in. For the
+/// Flow profile (`flow`) a warm browser is closed first: a second launch on the profile would be
+/// handed to it, on the invisible display, instead of opening the window.
+pub async fn run_login(
+    config: &Config,
+    paths: &Paths,
+    url: &str,
+    flow: bool,
+) -> Result<(), String> {
     let _lock = lock_profile(paths, Instant::now()).await?;
+    if flow {
+        super::warm::close_for_login(paths);
+    }
     let mut child = launch_browser(&LaunchOptions {
         executable: &config.browser_executable,
         paths,

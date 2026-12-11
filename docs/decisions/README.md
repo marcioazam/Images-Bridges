@@ -17,6 +17,7 @@ Log append-only de decisões de arquitetura, formato [MADR 4.0.0](https://github
 | [0009](0009-risco-tos-aceito-uso-sob-demanda.md) | Risco de ToS aceito: uso sob demanda, sem loops, testes live fora do CI | accepted |
 | [0010](0010-gate-unico-sem-codeql-scorecard.md) | Gate único local=CI; sem CodeQL/Scorecard/dependency-review em repo privado | accepted |
 | [0011](0011-provedor-nanobanana-google-flow.md) | Provedor NanoBanana pelo Google Flow: tools, perfil e lock próprios; URL só por env | accepted |
+| [0012](0012-sessao-quente-do-flow.md) | Sessão quente do Chrome no NanoBanana, compartilhada entre processos `serve` | accepted |
 
 ## Como escrever um ADR
 

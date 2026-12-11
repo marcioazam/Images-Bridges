@@ -145,6 +145,8 @@ No nycode: `/mcp__azam-images-bridge__nanobanana_image` (idem para os outros).
 | `AZAM_IMAGES_CHROME` | `/usr/bin/google-chrome` | binário do Chrome |
 | `AZAM_IMAGES_DISPLAY` | `:94` | Xvfb dedicado; o `DISPLAY` herdado é ignorado por `serve`, `map` e `check_ui` |
 | `AZAM_IMAGES_XVFB_WAIT` | `10` | espera pelo Xvfb, 1–60 s |
+| `AZAM_IMAGES_FLOW_IDLE_SECONDS` | `300` | sessão quente do NanoBanana ([ADR 0012](docs/decisions/0012-sessao-quente-do-flow.md)): o Chrome e a aba do projeto ficam abertos entre chamadas e fecham depois de tantos segundos sem uso; 0 a 3600, e `0` fecha ao fim de toda chamada |
+| `AZAM_IMAGES_HUMAN_SEED` | — | só para testes: semente das trajetórias e pausas do cursor no Flow (número, ou texto que vira um), para repetir uma rodada |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | exporta traces por OTLP/HTTP; sem ela nada sai da máquina (`OTEL_SDK_DISABLED=true` desliga) |
 
 Observabilidade em `$XDG_STATE_HOME/azam-images-bridge/`: `logs/` (JSON por passo), `calls.jsonl` (uma linha por

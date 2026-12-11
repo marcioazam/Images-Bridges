@@ -2,7 +2,7 @@
 //! Every element has a css-side finder and an accessibility-tree fallback (role + name); the
 //! send button also has Enter. Labels cover the pt-BR UI and its English twin.
 
-use crate::browser::{ax, BrowserSession};
+use crate::browser::{ax, human::Wheel, human::WheelState, BrowserSession};
 use crate::chatgpt::selectors::Strategy;
 use crate::telemetry::error::{ErrorKind, FlowError};
 use serde::Deserialize;
@@ -16,6 +16,15 @@ const POLL: Duration = Duration::from_millis(250);
 pub(super) const SETTLE_POLL: Duration = Duration::from_millis(50);
 /// The accessibility tree is only walked once css had this long (or half the wait).
 const ARIA_GRACE: Duration = Duration::from_millis(1200);
+/// Glides one click makes before it stops chasing a target that keeps moving.
+const MAX_GLIDES: u32 = 6;
+/// Polls that found the element but could not press it before the click aims at its exact
+/// center again (the random landing may sit on a covered corner).
+const RELAND_WAITS: u32 = 10;
+/// Polls with the element off screen and no scroller to turn before scrolling by script.
+const UNPLACED_WAITS: u32 = 8;
+/// Landing offset of the exact center.
+pub(super) const CENTER: (f64, f64) = (0.0, 0.0);
 pub(super) const COMPOSER_CSS: &str = r#"div.ProseMirror[contenteditable="true"][role="textbox"], [contenteditable="true"][role="textbox"]"#;
 
 /// Helpers in scope of every finder and state script.
@@ -59,6 +68,7 @@ pub(super) enum Target {
     Consent,
     Include,
     DownloadItem,
+    ToastDismiss,
 }
 
 fn selector(css: &str) -> String {
@@ -67,7 +77,7 @@ fn selector(css: &str) -> String {
 
 impl Target {
     #[cfg(test)]
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Composer,
         Self::Send,
         Self::Settings,
@@ -80,6 +90,7 @@ impl Target {
         Self::Consent,
         Self::Include,
         Self::DownloadItem,
+        Self::ToastDismiss,
     ];
 
     pub fn find(self) -> Find<'static> {
@@ -169,6 +180,14 @@ impl Target {
                     &["download"],
                     true,
                 ),
+                // The "download complete" notice (a Material snack bar) and its dismiss button.
+                Self::ToastDismiss => (
+                    "toast_dismiss",
+                    "[...document.querySelectorAll('mat-snack-bar-container button, .mat-mdc-snack-bar-container button')].find((b) => visible(b) && /^(dispensar|dismiss)$/i.test(text(b))) || null".to_owned(),
+                    "button",
+                    &["Dispensar", "Dismiss"],
+                    false,
+                ),
             };
         Find {
             name,
@@ -255,13 +274,35 @@ pub(super) fn size_item<'a>(names: &'a [&'a str], original: bool) -> Find<'a> {
     }
 }
 
-/// Center of the element `finder` returns, scrolled into view, with its state attributes.
-/// `hittable`: a click on the center lands on the element (or inside it), the element is fully
-/// opaque and nothing on it or its ancestors is animating (finite animations on the document
-/// timeline; endless spinners and scroll-driven ones do not count). An opening Material menu
-/// first renders opaque and hit-testable with its exit animation still set (~1–20 ms), then
-/// scales in from opacity 0 and ignores the pointer (~25–180 ms): a click in any of these
-/// windows is lost (real Flow, 2026-12-11).
+/// `reach(element, fx, fy)`: the landing point (`fx`, `fy` are fractions of the element's size
+/// from its center) and whether the page shows it there. The visible box is the window cut by
+/// the element's vertically scrollable ancestors, up to a fixed one; `wheel` is the innermost of
+/// those the point lies above or below, with the way to turn the wheel. Nothing here scrolls.
+pub(super) const REACH: &str = r#"const reach = (element, fx, fy) => {
+  const r = element.getBoundingClientRect();
+  const x = r.left + r.width * (0.5 + fx), y = r.top + r.height * (0.5 + fy);
+  let box = { left: 0, top: 0, right: innerWidth, bottom: innerHeight }, wheel = null;
+  for (let node = element; node && node !== document.documentElement; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (node !== element && ['auto', 'scroll'].includes(style.overflowY) && node.scrollHeight > node.clientHeight) {
+      const b = node.getBoundingClientRect();
+      box = { left: Math.max(box.left, b.left), top: Math.max(box.top, b.top), right: Math.min(box.right, b.right), bottom: Math.min(box.bottom, b.bottom) };
+      if (!wheel && (y < b.top || y > b.bottom)) wheel = { left: Math.max(0, b.left), top: Math.max(0, b.top), right: Math.min(innerWidth, b.right), bottom: Math.min(innerHeight, b.bottom), down: y > b.bottom };
+    }
+    if (style.position === 'fixed') break;
+  }
+  const placed = r.width > 0 && r.height > 0 && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  return { x, y, placed, wheel: placed ? null : wheel };
+};"#;
+
+/// Landing point of the element `finder` returns, with its state attributes; nothing is
+/// scrolled (the wheel does that, `human.rs`). `placed`: the point is inside what the page
+/// shows. `hittable`: a click on the point lands on the element (or inside it), the element is
+/// fully opaque and nothing on it or its ancestors is animating (finite animations on the
+/// document timeline; endless spinners and scroll-driven ones do not count). An opening
+/// Material menu first renders opaque and hit-testable with its exit animation still set
+/// (~1–20 ms), then scales in from opacity 0 and ignores the pointer (~25–180 ms): a click in
+/// any of these windows is lost (real Flow, 2026-12-11).
 #[derive(Debug, Clone, Deserialize)]
 pub(super) struct Hit {
     pub x: f64,
@@ -270,24 +311,57 @@ pub(super) struct Hit {
     #[serde(default)]
     pub disabled: bool,
     pub pressed: Option<String>,
+    #[serde(default = "yes")]
+    pub placed: bool,
+    /// Where to turn the wheel to bring an element that is not `placed` into view.
+    #[serde(default)]
+    pub wheel: Option<Wheel>,
 }
 
-fn point_script(finder: &str) -> String {
+fn yes() -> bool {
+    true
+}
+
+fn point_script(finder: &str, (fx, fy): (f64, f64)) -> String {
     script(&format!(
         r#"let element = null;
 try {{ element = {finder}; }} catch (error) {{ element = null; }}
 if (!element) return null;
-element.scrollIntoView({{ block: 'center', inline: 'center' }});
-const r = element.getBoundingClientRect();
-const x = r.left + r.width / 2, y = r.top + r.height / 2;
+{REACH}
+const {{ x, y, placed, wheel }} = reach(element, {fx}, {fy});
 const at = document.elementFromPoint(x, y);
 let opacity = 1, moving = false;
 for (let node = element; node; node = node.parentElement) {{
   opacity *= Number(getComputedStyle(node).opacity);
   moving ||= node.getAnimations().some((a) => a.playState === 'running' && a.timeline === document.timeline && Number.isFinite(a.effect?.getComputedTiming().endTime));
 }}
-return {{ x, y, hittable: !!at && element.contains(at) && opacity >= 0.99 && !moving, disabled: !!(element.disabled || element.getAttribute('aria-disabled') === 'true'), pressed: element.getAttribute('aria-pressed') }};"#
+return {{ x, y, placed, wheel, hittable: !!at && element.contains(at) && opacity >= 0.99 && !moving, disabled: !!(element.disabled || element.getAttribute('aria-disabled') === 'true'), pressed: element.getAttribute('aria-pressed') }};"#
     ))
+}
+
+/// The registered fallback when the wheel cannot bring the element of `finder` into view.
+fn scroll_into_view(finder: &str) -> String {
+    script(&format!(
+        r#"let element = null;
+try {{ element = {finder}; }} catch (error) {{ element = null; }}
+if (element) element.scrollIntoView({{ block: 'center', inline: 'center' }});
+return !!element;"#
+    ))
+}
+
+/// Clicks a person decides on after looking at the screen get a reaction pause first (the
+/// follow-ups inside one popover, and clicks into the composer, do not).
+fn deliberate(name: &str) -> bool {
+    matches!(
+        name,
+        "settings"
+            | "model_item"
+            | "aspect_item"
+            | "download_item"
+            | "download_size"
+            | "send"
+            | "tile_menu"
+    )
 }
 
 fn not_found(name: &str) -> FlowError {
@@ -305,14 +379,70 @@ pub(super) fn covered(name: &str) -> FlowError {
     )
 }
 
+/// How one click is going: where it aims and what it has done so far.
+#[derive(Debug)]
+pub(super) struct Approach {
+    /// Landing offset from the element's center, in fractions of its size.
+    pub landing: (f64, f64),
+    /// The element only takes the pointer while hovered (a tile's buttons): the cursor goes to
+    /// it even before it does, and comes back when it leaves.
+    hover: bool,
+    glides: u32,
+    /// Polls that found the element but could not press it.
+    waits: u32,
+    wheel: WheelState,
+    scripted: bool,
+}
+
+impl Approach {
+    pub(super) fn new(landing: (f64, f64)) -> Self {
+        Self {
+            landing,
+            hover: false,
+            glides: 0,
+            waits: 0,
+            wheel: WheelState::default(),
+            scripted: false,
+        }
+    }
+
+    pub(super) fn hovering(landing: (f64, f64)) -> Self {
+        Self {
+            hover: true,
+            ..Self::new(landing)
+        }
+    }
+}
+
+/// What one look at an element led to.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    /// Pressed and released.
+    Pressed,
+    /// The cursor or the page moved; the time that took does not count against the wait.
+    Moved,
+    /// Nothing to press yet.
+    Waiting,
+}
+
 impl BrowserSession {
-    /// One attempt: css, then (when `with_aria`) the accessibility tree.
+    /// One attempt aiming at the center: css, then (when `with_aria`) the accessibility tree.
     pub(super) async fn flow_find(
         &self,
         find: &Find<'_>,
         with_aria: bool,
     ) -> Result<Option<(Strategy, Hit)>, String> {
-        let value = self.evaluate(&point_script(&find.css)).await?;
+        self.flow_find_at(find, with_aria, CENTER).await
+    }
+
+    /// `flow_find` with the click aimed at `landing` (an offset from the center).
+    pub(super) async fn flow_find_at(
+        &self,
+        find: &Find<'_>,
+        with_aria: bool,
+        landing: (f64, f64),
+    ) -> Result<Option<(Strategy, Hit)>, String> {
+        let value = self.evaluate(&point_script(&find.css, landing)).await?;
         if !value.is_null() {
             let hit = serde_json::from_value(value)
                 .map_err(|error| format!("Could not read a click point: {error}"))?;
@@ -329,6 +459,8 @@ impl BrowserSession {
                 hittable: true,
                 disabled: false,
                 pressed: found.pressed,
+                placed: true,
+                wheel: None,
             };
             (Strategy::Aria, hit)
         }))
@@ -351,10 +483,20 @@ impl BrowserSession {
         find: &Find<'_>,
         wait: Duration,
     ) -> Result<Hit, FlowError> {
+        self.flow_locate_at(find, wait, CENTER).await
+    }
+
+    /// `flow_locate` with the click aimed at `landing`.
+    pub(super) async fn flow_locate_at(
+        &self,
+        find: &Find<'_>,
+        wait: Duration,
+        landing: (f64, f64),
+    ) -> Result<Hit, FlowError> {
         let started = Instant::now();
         loop {
             let with_aria = started.elapsed() >= ARIA_GRACE.min(wait / 2);
-            if let Some((strategy, hit)) = self.flow_find(find, with_aria).await? {
+            if let Some((strategy, hit)) = self.flow_find_at(find, with_aria, landing).await? {
                 self.note_flow_strategy(find.name, strategy);
                 return Ok(hit);
             }
@@ -365,26 +507,100 @@ impl BrowserSession {
         }
     }
 
-    /// Trusted click on what `find` locates within `wait`, once it is `hittable` (an opening
-    /// menu settles in ~180 ms; css hits only: the accessibility fallback has no hit test).
+    /// The wheel could not bring `what` into view: scroll it by script, as before the human
+    /// pacing. Registered so it shows: a warning and the call's `scroll` strategy.
+    pub(super) async fn scroll_fallback(&self, what: &str, expression: &str) -> Result<(), String> {
+        warn!(
+            what,
+            "the wheel did not bring the target into view; scrolling by script"
+        );
+        self.steps.set_strategy("scroll", "programmatic");
+        self.evaluate(expression).await.map(|_| ())
+    }
+
+    /// One step toward pressing the element `find` located as `hit`: bring it into view with the
+    /// wheel, wait until it takes the pointer (D9), glide to the landing point and pause there,
+    /// and press once the point test still holds at the landing (else it relocates).
+    pub(super) async fn approach_step(
+        &self,
+        find: &Find<'_>,
+        hit: &Hit,
+        approach: &mut Approach,
+    ) -> Result<Step, FlowError> {
+        if !hit.placed {
+            if let Some(wheel) = approach.wheel.turn(hit.wheel, (hit.x, hit.y)) {
+                self.wheel_step(&wheel).await?;
+                return Ok(Step::Moved);
+            }
+            approach.waits += 1;
+            // The wheel gave up, or there is no scroller to turn: by script, once.
+            if !approach.scripted && (hit.wheel.is_some() || approach.waits >= UNPLACED_WAITS) {
+                approach.scripted = true;
+                self.scroll_fallback(find.name, &scroll_into_view(&find.css))
+                    .await?;
+            }
+            return Ok(Step::Waiting);
+        }
+        if !hit.hittable {
+            if approach.hover && approach.glides < MAX_GLIDES && !self.cursor_near(hit.x, hit.y) {
+                approach.glides += 1;
+                self.glide_to(hit.x, hit.y).await?;
+                return Ok(Step::Moved);
+            }
+            approach.waits += 1;
+            if approach.waits == RELAND_WAITS {
+                approach.landing = CENTER;
+            }
+            return Ok(Step::Waiting);
+        }
+        if !self.cursor_near(hit.x, hit.y) {
+            if approach.glides >= MAX_GLIDES {
+                return Ok(Step::Waiting);
+            }
+            approach.glides += 1;
+            self.glide_to(hit.x, hit.y).await?;
+            self.rest().await;
+            return Ok(Step::Moved);
+        }
+        // Arrived while it was still settling (a hover): the rest is counted from the arrival.
+        let rest = self.rest_left();
+        if !rest.is_zero() {
+            sleep(rest).await;
+            return Ok(Step::Moved);
+        }
+        self.press_release().await?;
+        Ok(Step::Pressed)
+    }
+
+    /// Human click on what `find` locates within `wait`: a reaction pause (deliberate clicks), the
+    /// cursor gliding to a landing point inside the element, a short pause, the point test again
+    /// at the landing, then press, hold and release. The `wait` counts only the time spent
+    /// waiting for the element, not the cursor's trip. Css hits only get the point test: the
+    /// accessibility fallback has none.
     pub(super) async fn flow_click(
         &self,
         find: &Find<'_>,
         wait: Duration,
     ) -> Result<Hit, FlowError> {
-        let started = Instant::now();
+        if deliberate(find.name) {
+            self.react().await;
+        }
+        let mut deadline = Instant::now() + wait;
+        let mut approach = Approach::new(self.draw_landing());
         loop {
-            let hit = self
-                .flow_locate(find, wait.saturating_sub(started.elapsed()))
-                .await?;
-            if hit.hittable {
-                self.cdp()?.click_at(hit.x, hit.y).await?;
-                return Ok(hit);
+            let left = deadline.saturating_duration_since(Instant::now());
+            let hit = self.flow_locate_at(find, left, approach.landing).await?;
+            let moving = Instant::now();
+            match self.approach_step(find, &hit, &mut approach).await? {
+                Step::Pressed => return Ok(hit),
+                Step::Moved => deadline += moving.elapsed(),
+                Step::Waiting => {
+                    if Instant::now() >= deadline {
+                        return Err(covered(find.name));
+                    }
+                    sleep(SETTLE_POLL).await;
+                }
             }
-            if started.elapsed() >= wait {
-                return Err(covered(find.name));
-            }
-            sleep(SETTLE_POLL).await;
         }
     }
 
@@ -433,7 +649,7 @@ mod tests {
 
     #[test]
     fn scripts_carry_the_prelude_and_the_finder() {
-        let point = point_script("firstVisible('x')");
+        let point = point_script("firstVisible('x')", CENTER);
         assert!(point.starts_with("(() => {"));
         assert!(point.contains("const visible"));
         assert!(point.contains("element = firstVisible('x')"));
@@ -452,5 +668,97 @@ mod tests {
         let error = covered("tile_menu");
         assert_eq!(error.kind, ErrorKind::ElementNotFound);
         assert!(error.message.starts_with("elemento `tile_menu` coberto"));
+    }
+
+    #[test]
+    fn finding_a_click_point_never_scrolls() {
+        // A7: the wheel scrolls (human.rs); locating only reads. The script fallback is its own
+        // script, run by `scroll_fallback` once the wheel gave up.
+        for script in [
+            point_script("firstVisible('x')", (0.1, -0.2)),
+            REACH.to_owned(),
+        ] {
+            for forbidden in ["scrollIntoView", "scrollTop", "scrollTo(", "scrollBy("] {
+                assert!(!script.contains(forbidden), "{forbidden} in {script}");
+            }
+        }
+        assert!(scroll_into_view("firstVisible('x')").contains("scrollIntoView"));
+    }
+
+    #[test]
+    fn the_landing_point_is_aimed_inside_the_element() {
+        let aimed = point_script("firstVisible('x')", (0.1, -0.2));
+        assert!(aimed.contains("reach(element, 0.1, -0.2)"), "{aimed}");
+        assert!(point_script("firstVisible('x')", CENTER).contains("reach(element, 0, 0)"));
+        // The point is a fraction of the element's size from its center, and counts as placed only
+        // inside the window cut by the scrollers it sits in; a fixed ancestor ends the walk.
+        assert!(REACH.contains("0.5 + fx") && REACH.contains("0.5 + fy"));
+        assert!(REACH.contains("style.position === 'fixed'"));
+        assert!(REACH.contains("['auto', 'scroll'].includes(style.overflowY)"));
+    }
+
+    #[test]
+    fn a_hit_reads_where_the_wheel_has_to_turn() {
+        let plain: Hit = serde_json::from_value(
+            serde_json::json!({"x": 1, "y": 2, "hittable": true, "pressed": null}),
+        )
+        .unwrap();
+        assert!(plain.placed && plain.wheel.is_none() && !plain.disabled);
+        let away: Hit = serde_json::from_value(serde_json::json!({
+            "x": 1, "y": -80, "hittable": false, "placed": false, "pressed": null,
+            "wheel": {"left": 0, "top": 100, "right": 600, "bottom": 500, "down": false}
+        }))
+        .unwrap();
+        assert!(!away.placed);
+        let wheel = away.wheel.unwrap();
+        assert!(!wheel.down && wheel.bottom == 500.0);
+    }
+
+    #[test]
+    fn only_deliberate_clicks_wait_for_a_reaction() {
+        for name in [
+            "settings",
+            "model_item",
+            "aspect_item",
+            "download_item",
+            "download_size",
+            "send",
+            "tile_menu",
+        ] {
+            assert!(deliberate(name), "{name}");
+        }
+        for name in [
+            "composer",
+            "count",
+            "model_picker",
+            "toast_dismiss",
+            "consent_agree",
+        ] {
+            assert!(!deliberate(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_download_notice_has_css_and_aria_strategies() {
+        let find = Target::ToastDismiss.find();
+        assert_eq!(find.name, "toast_dismiss");
+        assert_eq!(find.role, "button");
+        assert_eq!(find.names, ["Dispensar", "Dismiss"]);
+        assert!(!find.contains);
+        assert!(
+            find.css.contains("mat-snack-bar-container button"),
+            "{}",
+            find.css
+        );
+    }
+
+    #[test]
+    fn an_approach_starts_fresh() {
+        let approach = Approach::new((0.1, 0.2));
+        assert_eq!(approach.landing, (0.1, 0.2));
+        assert_eq!((approach.glides, approach.waits), (0, 0));
+        assert!(!approach.scripted && !approach.hover);
+        let hovering = Approach::hovering((0.0, 0.0));
+        assert!(hovering.hover && hovering.glides == 0);
     }
 }

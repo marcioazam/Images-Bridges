@@ -1,7 +1,7 @@
 # Mapa de elementos do Google Flow (NanoBanana)
 
 Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, `asset_item`, `size_item`) e
-`src/flow/download.rs` (`tile_menu`).
+`src/flow/download.rs` (`tile_menu`, `toast_dismiss`) e `src/browser/human.rs` (cursor, roda e pausas).
 - **Como os elementos são achados:** as estratégias são tentadas na ordem **css → aria**. A primeira que acha vence, vai
   para `calls.jsonl` (`strategies.<elemento>`) e é logada (`warn` quando não é css).
 - **Teclado:** entra só onde a UI aceita:
@@ -19,7 +19,7 @@ Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, 
 - **aria**: `Accessibility.queryAXTree` (nome exato) ou `getFullAXTree` (nome que contém), depois o centro da caixa do nó.
   O clique é sempre confiável (`Input.dispatchMouseEvent`).
 - **Clique só no que recebe o ponteiro** (`flow_click` e o `tile_menu`): o clique sai quando três condições valem
-  juntas no centro do elemento. Até lá, o fluxo relê a cada 50 ms dentro do prazo do passo.
+  juntas no ponto de pouso (um deslocamento sorteado em ±25% em volta do centro). Até lá, o fluxo relê a cada 50 ms dentro do prazo do passo.
   - `document.elementFromPoint` cai no próprio elemento ou dentro dele.
   - A opacidade efetiva (o produto com a dos ancestrais) é ≥ 0,99.
   - Nenhuma animação finita da linha do tempo do documento roda no elemento ou nos ancestrais. Spinners infinitos e a
@@ -33,11 +33,44 @@ Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, 
   - Na janela 1 o press acerta o item, mas o release cai depois da troca e o menu fecha sem selecionar. Rodada live 2:
     `o Flow não aceitou a proporção "1:1"`.
   - Depois de cada download, o toast "O download da imagem foi concluído. Dispensar" (`mat-snack-bar-container`, canto
-    superior direito) cobre por ~5,5 s o "Mais opções" dos blocos da direita. Por isso o `tile_menu` espera até 15 s.
+    superior direito) cobre por ~5,5 s o "Mais opções" dos blocos da direita. Hoje o fluxo clica em "Dispensar"
+    (`toast_dismiss`) entre uma imagem e a próxima e espera até 2 s o aviso sumir. O prazo de 15 s do `tile_menu` fica
+    como rede, e nele o aviso também é dispensado.
   - Se o elemento continua coberto ou animando até o fim do prazo, o erro é ``elemento `X` coberto ou em animação no
     Flow: o clique não chegaria nele`` (`element_not_found`).
   - Achados pela árvore ARIA não têm esse teste. A árvore só entra depois de 1,2 s, quando o menu já assentou.
   - O Iniciar geração desabilitado também não recebe o ponteiro, mas o envio tem lógica própria: espera habilitar.
+- **Interação humana** (`src/browser/human.rs`; só o Flow, o GPT segue com `click_at`, D3 do
+  [registro de 2026-12-11](2026-12-11-nanobanana-humano-desempenho.md)): todo clique do Flow (`flow_click`, o "Mais
+  opções" do bloco e o clique do fallback ARIA) segue esta ordem.
+  1. **Reação** de 120–260 ms antes dos cliques deliberados (`settings`, `model_item`, `aspect_item`, `download_item`,
+     `download_size`, `send`, `tile_menu`). Ela conta a partir do último evento do cursor e sobrepõe a espera do menu
+     abrir em vez de somar.
+  2. **Trajetória** desde a última posição do cursor: Bézier quadrática com desvio de até 10% da distância, suavização
+     *smootherstep*, ±1 px de ruído e duração de 60 + 90·log2(1 + d/40) ms, limitada a 90–320 ms (forma da lei de
+     Fitts, ponta rápida de um usuário treinado). São 6–20 eventos `mouseMoved`,
+     o último no ponto exato.
+  3. **Pouso** dentro de ±25% da largura e da altura em volta do centro, com o teste de ponto feito nesse ponto.
+  4. **Repouso** de 20–60 ms e o teste de ponto de novo. Se o elemento se moveu (o cursor não está a 1,5 px do ponto),
+     o cursor reposiciona, até 6 trajetórias. Depois de 10 leituras sem receber o ponteiro, o pouso volta ao centro
+     exato.
+  5. `mousePressed`, 50–95 ms, `mouseReleased`.
+- **Submenu de download pela linha do gatilho** (S9 do
+  [registro de 2026-12-11](2026-12-11-nanobanana-humano-desempenho.md)): o Angular Material fecha um submenu assim que
+  o ponteiro entra em outra linha do menu pai.
+  - Depois do clique em "Fazer o download", o cursor espera o submenu assentar e entra nele em linha reta, na altura
+    da linha do gatilho, até 8 px dentro do painel. Só então vai até o tamanho.
+  - Medido no Flow real: uma curva direta até "4K" fechou o submenu em 8 de 10 tentativas; pela linha, 0 de 20.
+- **Rolagem só por roda:** fora da área visível, o alvo vem por `mouseWheel` de 100–240 px, 30–70 ms entre eventos, com
+  o cursor sobre o rolável. Nunca `scrollIntoView` nem `scrollTop`. Depois de 4 rodadas seguidas sem efeito (ou 60 no
+  total), o fallback é por script: log `warn` e `strategies.scroll = "programmatic"`.
+  - Exceção conhecida: o caminho ARIA (`src/browser/ax.rs`, compartilhado com o GPT) ainda usa
+    `DOM.scrollIntoViewIfNeeded` para achar o ponto. Ele só entra depois de 1,2 s sem o css.
+- **Hover do bloco:** o "Mais opções" só recebe o ponteiro com o bloco em hover. O cursor desliza direto até ele, sem
+  espera fixa (a de 400 ms saiu): o teste de ponto espera a transição de opacidade. Sem o botão no DOM ou fora da
+  tela, o cursor vai antes ao bloco (até 1 s) e só então vem o ARIA mais próximo do bloco.
+- **Aleatoriedade:** splitmix64 em std (D6). `AZAM_IMAGES_HUMAN_SEED` (um número, ou um texto que vira número por
+  hash) fixa a sequência; sem ela, relógio e PID.
 
 | Elemento | css | aria (role: nomes) | Teclado |
 |---|---|---|---|
@@ -59,6 +92,7 @@ Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, 
 | `aspect_item` | `[role=menuitemradio]` do overlay cujo texto começa com a proporção | menuitemradio contém: a proporção | Escape fecha |
 | `asset_item` | `button.asset-item`, `[role=option]` com o nome único do arquivo | option contém: o nome | — |
 | `download_size` | `[role=menuitem]` do overlay que começa com `1K`, `2K` ou `4K` (original: texto "original") | menuitem contém: o tamanho | Escape fecha |
+| `toast_dismiss` | botão visível de `mat-snack-bar-container` (ou `.mat-mdc-snack-bar-container`) com texto Dispensar / Dismiss | button: Dispensar, Dismiss | — |
 
 ## Estrutura real e receitas
 
@@ -140,9 +174,10 @@ Depois de aplicar, o fluxo relê o painel inteiro (modelo, proporção, cada gru
 
 ### Download (`tile_menu` → `download_item` → `download_size`)
 
-Fluxo: hover no bloco → "Mais opções" (os botões do bloco aparecem com uma transição de opacidade de ~200 ms) → "Fazer
-o download" → submenu com 3 itens. Cada download mostra o toast "Baixando sua imagem…" e depois "O download da imagem foi
-concluído." por ~5,5 s.
+Fluxo: o cursor desliza até o "Mais opções" do bloco (os botões do bloco aparecem com o hover, por uma transição de
+opacidade de ~200 ms que o teste de ponto espera) → "Fazer o download" → submenu com 3 itens. Cada download mostra o
+toast "Baixando sua imagem…" e depois "O download da imagem foi concluído." por ~5,5 s, que o fluxo dispensa com
+um clique em "Dispensar" (`toast_dismiss`) antes do próximo bloco.
 
 | Item do submenu | Arquivo baixado (2026-12-11) |
 |---|---|

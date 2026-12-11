@@ -19,6 +19,9 @@ use std::{
 pub static FIXTURE_SENDS: AtomicUsize = AtomicUsize::new(0);
 /// Decoded `d` parameter of every `/__sent` (the Flow fixture puts the sent settings there).
 pub static SENT_PAYLOADS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Decoded `d` parameter of every `/__input`: the Flow fixture's input recorder (clicks with their
+/// mouse moves, hold time and landing point, wheel events and scripted scrolls).
+pub static INPUT_EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 const FIXTURE: &str = include_str!("../fixtures/fake-chatgpt.html");
 const FLOW_FIXTURE: &str = include_str!("../fixtures/fake-flow.html");
@@ -106,13 +109,17 @@ pub fn start_fixture_server() -> u16 {
                 let head = String::from_utf8_lossy(&seen);
                 let target = head.split(' ').nth(1).unwrap_or("/").to_owned();
                 let path = target.split('?').next().unwrap_or("/");
-                if path == "/__sent" {
-                    FIXTURE_SENDS.fetch_add(1, Ordering::SeqCst);
+                if path == "/__sent" || path == "/__input" {
+                    let sent = path == "/__sent";
+                    if sent {
+                        FIXTURE_SENDS.fetch_add(1, Ordering::SeqCst);
+                    }
                     let payload = target
                         .split_once("?d=")
                         .map(|(_, data)| percent_decode(data.split('&').next().unwrap_or("")));
                     if let Some(payload) = payload {
-                        SENT_PAYLOADS.lock().unwrap().push(payload);
+                        let kept = if sent { &SENT_PAYLOADS } else { &INPUT_EVENTS };
+                        kept.lock().unwrap().push(payload);
                     }
                     respond(&mut stream, "text/plain", "", b"");
                 } else if let Some((bytes, attachment)) = flow_image(path) {
@@ -227,6 +234,7 @@ impl McpClient {
             "OTEL_SDK_DISABLED",
             "AZAM_IMAGES_XVFB_WAIT",
             "AZAM_IMAGES_FLOW_URL",
+            "AZAM_IMAGES_FLOW_IDLE_SECONDS",
         ] {
             command.env_remove(key);
         }

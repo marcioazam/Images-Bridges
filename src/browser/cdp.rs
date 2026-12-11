@@ -83,6 +83,17 @@ type BrowserWebSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 type BrowserWriter = SplitSink<BrowserWebSocket, Message>;
 type PendingCdpRequests = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
 
+/// Stops the reader task when the last clone of the client goes away. The reader owns half of
+/// the socket, so without this the connection would stay open for as long as the browser lives:
+/// a warm browser (ADR 0012) would collect one per call.
+struct ReaderGuard(tokio::task::AbortHandle);
+
+impl Drop for ReaderGuard {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 #[derive(Clone)]
 pub struct CdpClient {
     writer: Arc<AsyncMutex<BrowserWriter>>,
@@ -90,6 +101,7 @@ pub struct CdpClient {
     next_id: Arc<AtomicU64>,
     events: broadcast::Sender<CdpEvent>,
     console: Arc<Mutex<VecDeque<String>>>,
+    _reader: Arc<ReaderGuard>,
 }
 
 impl CdpClient {
@@ -98,62 +110,67 @@ impl CdpClient {
             .await
             .map_err(|error| format!("Could not connect to browser CDP: {error}"))?;
         let (writer, mut reader) = socket.split();
-        let client = Self {
-            writer: Arc::new(AsyncMutex::new(writer)),
-            pending: Arc::new(Mutex::new(HashMap::new())),
-            next_id: Arc::new(AtomicU64::new(1)),
-            events: broadcast::channel(EVENT_CAPACITY).0,
-            console: Arc::new(Mutex::new(VecDeque::new())),
-        };
-        let pending = Arc::clone(&client.pending);
-        let events = client.events.clone();
-        let console = Arc::clone(&client.console);
-        tokio::spawn(async move {
-            while let Some(message) = reader.next().await {
-                let Ok(Message::Text(text)) = message else {
-                    continue;
-                };
-                let Ok(value) = serde_json::from_str::<Value>(text.as_ref()) else {
-                    continue;
-                };
-                let Some(id) = value.get("id").and_then(Value::as_u64) else {
-                    let Some(method) = value.get("method").and_then(Value::as_str) else {
+        let pending: PendingCdpRequests = Arc::new(Mutex::new(HashMap::new()));
+        let events = broadcast::channel(EVENT_CAPACITY).0;
+        let console = Arc::new(Mutex::new(VecDeque::new()));
+        let task = {
+            let pending = Arc::clone(&pending);
+            let events = events.clone();
+            let console = Arc::clone(&console);
+            tokio::spawn(async move {
+                while let Some(message) = reader.next().await {
+                    let Ok(Message::Text(text)) = message else {
                         continue;
                     };
-                    let event = CdpEvent {
-                        method: method.to_owned(),
-                        params: value.get("params").cloned().unwrap_or(Value::Null),
+                    let Ok(value) = serde_json::from_str::<Value>(text.as_ref()) else {
+                        continue;
                     };
-                    if let Some(line) = console_line(&event) {
-                        if let Ok(mut kept) = console.lock() {
-                            if kept.len() == CONSOLE_KEEP {
-                                kept.pop_front();
+                    let Some(id) = value.get("id").and_then(Value::as_u64) else {
+                        let Some(method) = value.get("method").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let event = CdpEvent {
+                            method: method.to_owned(),
+                            params: value.get("params").cloned().unwrap_or(Value::Null),
+                        };
+                        if let Some(line) = console_line(&event) {
+                            if let Ok(mut kept) = console.lock() {
+                                if kept.len() == CONSOLE_KEEP {
+                                    kept.pop_front();
+                                }
+                                kept.push_back(line);
                             }
-                            kept.push_back(line);
+                        }
+                        // No subscriber is fine: the send error only means nobody listens.
+                        let _ = events.send(event);
+                        continue;
+                    };
+                    let result = if let Some(error) = value.get("error") {
+                        Err(error.to_string())
+                    } else {
+                        Ok(value.get("result").cloned().unwrap_or(Value::Null))
+                    };
+                    if let Ok(mut pending) = pending.lock() {
+                        if let Some(sender) = pending.remove(&id) {
+                            let _ = sender.send(result);
                         }
                     }
-                    // No subscriber is fine: the send error only means nobody listens.
-                    let _ = events.send(event);
-                    continue;
-                };
-                let result = if let Some(error) = value.get("error") {
-                    Err(error.to_string())
-                } else {
-                    Ok(value.get("result").cloned().unwrap_or(Value::Null))
-                };
+                }
                 if let Ok(mut pending) = pending.lock() {
-                    if let Some(sender) = pending.remove(&id) {
-                        let _ = sender.send(result);
+                    for (_, sender) in pending.drain() {
+                        let _ = sender.send(Err("Browser CDP connection closed".to_owned()));
                     }
                 }
-            }
-            if let Ok(mut pending) = pending.lock() {
-                for (_, sender) in pending.drain() {
-                    let _ = sender.send(Err("Browser CDP connection closed".to_owned()));
-                }
-            }
-        });
-        Ok(client)
+            })
+        };
+        Ok(Self {
+            writer: Arc::new(AsyncMutex::new(writer)),
+            pending,
+            next_id: Arc::new(AtomicU64::new(1)),
+            events,
+            console,
+            _reader: Arc::new(ReaderGuard(task.abort_handle())),
+        })
     }
 
     /// Live event stream (events are dropped for lagging receivers, never block the reader).
@@ -295,5 +312,36 @@ mod tests {
             json!({"type": "error", "args": [{"value": "x".repeat(900)}]}),
         );
         assert_eq!(console_line(&long).unwrap().chars().count(), 500);
+    }
+
+    /// A warm browser outlives the call (ADR 0012): the socket must close with the last clone.
+    #[tokio::test]
+    async fn the_socket_closes_when_the_last_clone_drops() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (closed, mut seen) = oneshot::channel();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            // The stream ends (or errors) once the client's side of the connection is gone.
+            while socket.next().await.is_some_and(|message| message.is_ok()) {}
+            let _ = closed.send(());
+        });
+        let client = CdpClient::connect(&format!("ws://127.0.0.1:{port}"))
+            .await
+            .unwrap();
+        let clone = client.clone();
+        drop(client);
+        assert!(
+            timeout(Duration::from_millis(300), &mut seen)
+                .await
+                .is_err(),
+            "a clone still holds the socket"
+        );
+        drop(clone);
+        timeout(Duration::from_secs(5), seen)
+            .await
+            .expect("the socket closed")
+            .unwrap();
     }
 }

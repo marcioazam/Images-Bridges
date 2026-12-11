@@ -74,7 +74,14 @@ fn tools_list_describes_the_nanobanana_tools() {
     let status = tool(&list, "nanobanana_status");
     assert_eq!(status["annotations"]["readOnlyHint"], true);
     assert!(status["inputSchema"]["properties"]["check_ui"].is_object());
-    for field in ["configured", "project_url", "options", "lock", "ui"] {
+    for field in [
+        "configured",
+        "project_url",
+        "options",
+        "lock",
+        "ui",
+        "warm_browser",
+    ] {
         assert!(
             status["outputSchema"]["properties"][field].is_object(),
             "{field}"
