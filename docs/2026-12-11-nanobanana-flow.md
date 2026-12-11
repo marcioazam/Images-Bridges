@@ -223,18 +223,25 @@ Lacunas:
   - **O que ficou provado.** O estágio `security`, rodado sozinho no head `992498f`, passou (`gate: security ok`). Os
     estágios `static` e `test` passaram nas duas tentativas.
   - **Mitigação.** Nenhum processo de outro projeto foi encerrado, e a política de OOM não foi mudada.
-    - O gate final roda com `CARGO_BUILD_JOBS=4`. O pico de 3,3 GiB medido no scope com os 12 jobs do wrapper vem de
-      vários alvos de teste compilando ao mesmo tempo. Só o paralelismo de compilação muda; os checks são os mesmos.
-    - Ele só começa numa janela calma: nenhuma morte por OOM no `journalctl -k` nos últimos 10 min, `MemAvailable`
-      ≥ 6 GiB e `MemAvailable` + `SwapFree` ≥ 9 GiB, em 3 amostras seguidas de 20 em 20 s.
-    - O primeiro critério, 8 GiB e swap livre ≥ 3 GiB, ficou 11 min sem abrir janela, com as outras cargas oscilando
-      entre 2 e 10 GiB disponíveis. Ele foi trocado pelo atual.
-    - O script `~/.cache/azam-images-bridge/gate-when-quiet.sh` faz a espera só lendo `/proc/meminfo` e o journal.
+    - **Ajustes de build no gate final.** Os checks e os resultados são os mesmos; só muda como o compilador roda.
+      - `CARGO_BUILD_JOBS=4`. O pico de 3,3 GiB medido no scope com os 12 jobs do wrapper vem de vários alvos de
+        teste compilando ao mesmo tempo.
+      - `RUSTC_WRAPPER=` (vazio), que desliga o `sccache`. O servidor dele, compartilhado e com `oom_score_adj` 500,
+        foi morto por OOM umas 20 vezes entre 03:20 e 04:10, e cada morte quebra as compilações em curso. O cache do
+        `target/` do próprio cargo continua valendo.
+    - **Janela para começar.** Nenhuma morte por OOM no `journalctl -k` nos últimos 5 min, `MemAvailable` ≥ 5 GiB e
+      `MemAvailable` + `SwapFree` ≥ 8 GiB, em 3 amostras seguidas de 20 em 20 s.
+      - As tempestades de OOM vieram às 03:22, 03:27, 03:37, 03:39–03:46, 04:02 e 04:07–04:08. Só um intervalo
+        passou de 15 min, que é a duração do gate.
+      - Os critérios mais rígidos (10 min sem OOM, 6 a 8 GiB) não abriam janela. Uma tentativa que falha só custa
+        tempo, porque o gate é a primeira vítima do OOM e não ameaça as outras cargas.
+    - **Script.** `~/.cache/azam-images-bridge/gate-when-quiet.sh` faz a espera só lendo `/proc/meminfo` e o journal.
       Depois roda `git-deliver gate --check gate=scripts/gate.sh`.
-    - Só há nova tentativa quando o OOM está comprovado: o journal do usuário registra o próprio scope do gate
-      (`run-p<pid do bash do gate>-i*.scope`) com `Failed with result 'oom-kill'`, ou o kernel matou por OOM, durante
-      o gate, um `chrome` com o `oom_score_adj` 500 dos builds (o Chrome dos testes sai do scope do gate). Nesse
-      caso ele espera outra janela, até 3 tentativas em 4 h.
+    - **Nova tentativa só com OOM comprovado**, até 6 tentativas em 8 h. Conta como comprovado:
+      - o journal do usuário registra o próprio scope do gate (`run-p<pid do bash do gate>-i*.scope`) com
+        `Failed with result 'oom-kill'`;
+      - ou o kernel matou por OOM, durante o gate, um `chrome` com o `oom_score_adj` 500 dos builds. O Chrome dos
+        testes sai do scope do gate.
     - Qualquer outra falha para na hora, sem nova tentativa.
 
 ## Evidência
