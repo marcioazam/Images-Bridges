@@ -45,7 +45,7 @@ panic = "abort"
 
 [dev-dependencies]
 tempfile = "3"
-serial_test = "3"
+serial_test = "4"
 # OTLP receiver test (tests/otel.rs): decode the exporter's protobuf body; both crates are
 # already in the lock at the versions the exporter uses.
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages", "trace"] }
