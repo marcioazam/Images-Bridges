@@ -223,8 +223,12 @@ Lacunas:
   - **O que ficou provado.** O estágio `security`, rodado sozinho no head `992498f`, passou (`gate: security ok`). Os
     estágios `static` e `test` passaram nas duas tentativas.
   - **Mitigação.** Nenhum processo de outro projeto foi encerrado, e a política de OOM não foi mudada.
-    - O gate final só começa numa janela calma: nenhuma morte por OOM no `journalctl -k` nos últimos 10 min,
-      `MemAvailable` ≥ 8 GiB e `SwapFree` ≥ 3 GiB, em 3 amostras seguidas de 20 em 20 s.
+    - O gate final roda com `CARGO_BUILD_JOBS=4`. O pico de 3,3 GiB medido no scope com os 12 jobs do wrapper vem de
+      vários alvos de teste compilando ao mesmo tempo. Só o paralelismo de compilação muda; os checks são os mesmos.
+    - Ele só começa numa janela calma: nenhuma morte por OOM no `journalctl -k` nos últimos 10 min, `MemAvailable`
+      ≥ 6 GiB e `MemAvailable` + `SwapFree` ≥ 9 GiB, em 3 amostras seguidas de 20 em 20 s.
+    - O primeiro critério, 8 GiB e swap livre ≥ 3 GiB, ficou 11 min sem abrir janela, com as outras cargas oscilando
+      entre 2 e 10 GiB disponíveis. Ele foi trocado pelo atual.
     - O script `~/.cache/azam-images-bridge/gate-when-quiet.sh` faz a espera só lendo `/proc/meminfo` e o journal.
       Depois roda `git-deliver gate --check gate=scripts/gate.sh`.
     - Só há nova tentativa quando o OOM está comprovado: o journal do usuário registra o próprio scope do gate
