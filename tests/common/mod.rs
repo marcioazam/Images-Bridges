@@ -10,16 +10,83 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
     sync::mpsc::{channel, Receiver, RecvTimeoutError},
+    sync::Mutex,
     thread,
     time::{Duration, Instant},
 };
 
 /// Sends the fixture page accepted: it fetches `/__sent` once per accepted send.
 pub static FIXTURE_SENDS: AtomicUsize = AtomicUsize::new(0);
+/// Decoded `d` parameter of every `/__sent` (the Flow fixture puts the sent settings there).
+pub static SENT_PAYLOADS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 const FIXTURE: &str = include_str!("../fixtures/fake-chatgpt.html");
+const FLOW_FIXTURE: &str = include_str!("../fixtures/fake-flow.html");
 
-/// Serves the fixture for any GET on 127.0.0.1:<ephemeral>; returns the port. The thread lives
+/// `%XX` and `+` decoding of a query value (enough for `encodeURIComponent` output).
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let hex = bytes
+            .get(index + 1..index + 3)
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match (bytes[index], hex) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                index += 3;
+            }
+            (b'+', _) => {
+                out.push(b' ');
+                index += 1;
+            }
+            (byte, _) => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// PNG signature + IHDR of `side`×`side` (what the bridge sniffs and measures).
+pub fn png_bytes(side: u32) -> Vec<u8> {
+    let mut bytes = PNG_MAGIC.to_vec();
+    bytes.extend_from_slice(&13u32.to_be_bytes());
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&side.to_be_bytes());
+    bytes.extend_from_slice(&side.to_be_bytes());
+    bytes.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
+    bytes
+}
+
+/// Fake Flow images: shown tiles are 512 px; `/flow-dl/<id>-<1K|2K|4K>.png` is the download.
+fn flow_image(path: &str) -> Option<(Vec<u8>, bool)> {
+    if path.starts_with("/flow-img/") {
+        return Some((png_bytes(512), false));
+    }
+    let name = path.strip_prefix("/flow-dl/")?;
+    let side = match name.rsplit('-').next()? {
+        "2K.png" => 2048,
+        "4K.png" => 4096,
+        _ => 1024,
+    };
+    Some((png_bytes(side), true))
+}
+
+fn respond(stream: &mut impl Write, content_type: &str, extra: &str, body: &[u8]) {
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+}
+
+/// Serves the fixtures on 127.0.0.1:<ephemeral>; returns the port. `/flow…` is the fake Flow
+/// project (with its images and downloads), anything else the fake ChatGPT. The thread lives
 /// until the test process ends.
 pub fn start_fixture_server() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture server");
@@ -36,20 +103,40 @@ pub fn start_fixture_server() -> u16 {
                         Ok(count) => seen.extend_from_slice(&chunk[..count]),
                     }
                 }
-                if seen.starts_with(b"GET /__sent") {
+                let head = String::from_utf8_lossy(&seen);
+                let target = head.split(' ').nth(1).unwrap_or("/").to_owned();
+                let path = target.split('?').next().unwrap_or("/");
+                if path == "/__sent" {
                     FIXTURE_SENDS.fetch_add(1, Ordering::SeqCst);
-                    let _ = stream.write_all(
-                        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    let payload = target
+                        .split_once("?d=")
+                        .map(|(_, data)| percent_decode(data.split('&').next().unwrap_or("")));
+                    if let Some(payload) = payload {
+                        SENT_PAYLOADS.lock().unwrap().push(payload);
+                    }
+                    respond(&mut stream, "text/plain", "", b"");
+                } else if let Some((bytes, attachment)) = flow_image(path) {
+                    let extra = if attachment {
+                        "Content-Disposition: attachment\r\n"
+                    } else {
+                        ""
+                    };
+                    respond(&mut stream, "image/png", extra, &bytes);
+                } else if path.starts_with("/flow") || path.starts_with("/about") {
+                    respond(
+                        &mut stream,
+                        "text/html; charset=utf-8",
+                        "",
+                        FLOW_FIXTURE.as_bytes(),
                     );
-                    return;
+                } else {
+                    respond(
+                        &mut stream,
+                        "text/html; charset=utf-8",
+                        "",
+                        FIXTURE.as_bytes(),
+                    );
                 }
-                let body = FIXTURE.as_bytes();
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(body);
             });
         }
     });
@@ -58,6 +145,11 @@ pub fn start_fixture_server() -> u16 {
 
 pub fn fixture_url(port: u16, query: &str) -> String {
     format!("http://127.0.0.1:{port}/?{query}")
+}
+
+/// The fake Flow project; `query` picks its modes (`mode=ok`, `mode=nocss,latetiles`…).
+pub fn flow_url(port: u16, query: &str) -> String {
+    format!("http://127.0.0.1:{port}/flow?{query}")
 }
 
 /// Outcome of one `tools/call`.
@@ -127,12 +219,14 @@ impl McpClient {
             Some(url) => command.env("AZAM_IMAGES_URL", url),
             None => command.env_remove("AZAM_IMAGES_URL"),
         };
-        // Fixture tests never reach a collector or the desktop display, whatever the host env.
+        // Fixture tests never reach a collector, the desktop display or the real Flow project,
+        // whatever the host env.
         for key in [
             "OTEL_EXPORTER_OTLP_ENDPOINT",
             "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
             "OTEL_SDK_DISABLED",
             "AZAM_IMAGES_XVFB_WAIT",
+            "AZAM_IMAGES_FLOW_URL",
         ] {
             command.env_remove(key);
         }

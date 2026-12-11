@@ -157,7 +157,6 @@ impl CdpClient {
     }
 
     /// Live event stream (events are dropped for lagging receivers, never block the reader).
-    #[allow(dead_code)] // consumed by the send/attach waiters of later tasks
     pub fn subscribe(&self) -> broadcast::Receiver<CdpEvent> {
         self.events.subscribe()
     }

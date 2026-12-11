@@ -1,5 +1,6 @@
-//! Real chatgpt.com with the real profile; run by hand or in the final gate. Every test sends
-//! prompts (ToS: on demand only, count each one in the /docs ledger).
+//! Real chatgpt.com and Google Flow with the real profiles; run by hand or in the final gate.
+//! Every generation test sends prompts (ToS: on demand only, count each one in the /docs
+//! ledger). The Flow tests need `AZAM_IMAGES_FLOW_URL` in the runner's env.
 
 mod common;
 
@@ -145,4 +146,132 @@ fn live_wide_transparent_image() {
         image["width"].as_u64() > image["height"].as_u64(),
         "{image}"
     );
+}
+
+/// The real Flow project comes from the runner's env, never from the code (public repo).
+fn flow_client() -> (McpClient, String) {
+    let url = std::env::var("AZAM_IMAGES_FLOW_URL")
+        .expect("export AZAM_IMAGES_FLOW_URL=https://flow.google.com/project/<id>");
+    let (client, _) = McpClient::start_with(None, None, &[("AZAM_IMAGES_FLOW_URL", &url)]);
+    (client, url)
+}
+
+fn nanobanana(client: &mut McpClient, url: &str, arguments: Value) -> Value {
+    let outcome = client.request(
+        "tools/call",
+        json!({"name": "generate_image_nanobanana", "arguments": arguments}),
+        WAIT,
+    );
+    assert!(!outcome.is_error(), "{:?}", outcome.result);
+    let structured = outcome.result["structuredContent"].clone();
+    assert_eq!(structured["project_url"], url, "{structured}");
+    let images = structured["images"].as_array().expect("images");
+    assert!(!images.is_empty(), "{structured}");
+    assert_eq!(
+        structured["media_ids"].as_array().unwrap().len(),
+        images.len(),
+        "{structured}"
+    );
+    // A title means the tile-menu download ran (the shown-image fallback has none).
+    assert!(
+        structured["titles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(Value::is_string),
+        "{structured}"
+    );
+    for image in images {
+        let bytes = fs::read(image["path"].as_str().unwrap()).unwrap();
+        let is_png = bytes.starts_with(&PNG_MAGIC);
+        let is_jpeg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
+        let is_webp = bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP";
+        assert!(is_png || is_jpeg || is_webp, "{image}");
+        assert!(image["width"].as_u64().unwrap() > 0, "{image}");
+    }
+    structured
+}
+
+/// Read-only: the real project's elements and options, nothing typed or sent.
+#[test]
+#[serial]
+#[ignore = "Google Flow real, perfil real e Xvfb :94"]
+fn live_nanobanana_check_ui_maps_the_real_project() {
+    let (mut client, _) = flow_client();
+    let outcome = client.request(
+        "tools/call",
+        json!({"name": "nanobanana_status", "arguments": {"check_ui": true}}),
+        WAIT,
+    );
+    assert!(!outcome.is_error(), "{:?}", outcome.result);
+    let structured = &outcome.result["structuredContent"];
+    let ui = structured["ui"].as_object().expect("ui map");
+    for element in ["composer", "send", "settings", "add_menu", "agent_toggle"] {
+        assert_ne!(ui[element], "missing", "{element}: {ui:?}");
+    }
+    assert!(
+        structured["options"]["models"].as_array().unwrap().len() >= 3,
+        "{structured}"
+    );
+    assert_eq!(
+        structured["options"]["aspect_ratios"]
+            .as_array()
+            .unwrap()
+            .len(),
+        14
+    );
+}
+
+/// Defaults (Nano Banana 3, 1:1, 2k native, high reasoning): one square image of 2048 px.
+#[test]
+#[serial]
+#[ignore = "Google Flow real, perfil real e Xvfb :94"]
+fn live_nanobanana_defaults_give_one_native_2k_square() {
+    let (mut client, url) = flow_client();
+    let result = nanobanana(
+        &mut client,
+        &url,
+        json!({
+            "prompt": "A photorealistic close-up of a ripe yellow banana on a light oak table, soft window light from the left, shallow depth of field.",
+            "timeout_seconds": 300
+        }),
+    );
+    assert_eq!(result["model"], "Nano Banana 3", "{result}");
+    assert_eq!(result["resolution"], "2k");
+    assert_eq!(result["reasoning"], "high");
+    let image = &result["images"][0];
+    assert_eq!(image["width"], image["height"], "{image}");
+    assert!(image["width"].as_u64().unwrap() >= 2048, "{image}");
+}
+
+/// A reference with Nano Banana 2.1, 16:9 and two variations: both come back wider than tall
+/// and the upload never counts as a result.
+#[test]
+#[serial]
+#[ignore = "Google Flow real, perfil real e Xvfb :94"]
+fn live_nanobanana_reference_wide_pair() {
+    let reference =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/evidence/sota/live-reference.png");
+    let (mut client, url) = flow_client();
+    let result = nanobanana(
+        &mut client,
+        &url,
+        json!({
+            "prompt": "Using the creature from image 1, show it standing on a grassy hill at sunset, same blocky pixel-art style and palette, wide landscape framing.",
+            "model": "nano-banana-2.1",
+            "aspect_ratio": "16:9",
+            "count": 2,
+            "reference_images": [reference.to_str().unwrap()],
+            "timeout_seconds": 360
+        }),
+    );
+    assert_eq!(result["model"], "Nano Banana 2.1", "{result}");
+    let images = result["images"].as_array().unwrap();
+    assert_eq!(images.len(), 2, "{result}");
+    for image in images {
+        assert!(
+            image["width"].as_u64() > image["height"].as_u64(),
+            "{image}"
+        );
+    }
 }

@@ -13,6 +13,9 @@ pub struct CallRecord {
     pub ts: String,
     #[serde(default)]
     pub call_id: String,
+    /// Lines written before the NanoBanana tools had no `tool`: they were `generate_image`.
+    #[serde(default = "default_tool")]
+    pub tool: String,
     pub outcome: String,
     #[serde(default)]
     pub error_kind: Option<String>,
@@ -30,6 +33,10 @@ impl CallRecord {
     fn at(&self) -> Option<Timestamp> {
         self.ts.parse().ok()
     }
+}
+
+fn default_tool() -> String {
+    "generate_image".to_owned()
 }
 
 /// `\d+(m|h|d)`, at least 1.
@@ -272,6 +279,7 @@ mod tests {
         CallRecord {
             ts: ts.to_owned(),
             call_id: "c".to_owned(),
+            tool: default_tool(),
             outcome: outcome.to_owned(),
             error_kind: kind.map(str::to_owned),
             duration_ms: ms,

@@ -11,6 +11,7 @@
 | [testing.md](testing.md) | How-to | Camadas de teste, comandos, gate, TDD, regras de nome |
 | [operations.md](operations.md) | How-to operacional | Instalação, login, atualização, rollback, troubleshooting por `error_kind` |
 | [chatgpt-element-map.md](chatgpt-element-map.md) | Referência | Mapa de elementos do ChatGPT com cadeia css→aria→teclado e receitas da UI real |
+| [flow-element-map.md](flow-element-map.md) | Referência | Mapa de elementos e opções do Google Flow (NanoBanana): painel, grade, referências, download |
 | [decisions/](decisions/README.md) | ADRs (MADR 4.0.0) | Registro append-only de decisões de arquitetura |
 
 ## Registros datados (append-only, histórico de trabalho)
@@ -22,6 +23,7 @@ Não são movidos nem editados retrocativamente: são citados em `src/chatgpt/se
 | [2026-11-25-azam-images-bridge.md](2026-11-25-azam-images-bridge.md) | Construção do v0.1.0: plano, spike de seletores, bugs (HTTP/1.0 DevTools, logout do perfil), gates 1–3 |
 | [2026-11-25-sota-bridge.md](2026-11-25-sota-bridge.md) | Evolução SOTA: observabilidade, mapa de elementos, correção do composer, opções, gate live com ledger de gerações |
 | [2026-11-26-repo-harness.md](2026-11-26-repo-harness.md) | Harness do repositório e do GitHub: gate único, CI, arquivos de comunidade |
+| [2026-12-11-nanobanana-flow.md](2026-12-11-nanobanana-flow.md) | Provedor NanoBanana (Google Flow): mapa da UI, tools, prompts, harness do nycode, E2E e ledger |
 
 ## Evidência
 

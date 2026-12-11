@@ -70,7 +70,7 @@ fn normalized(text: &str) -> String {
 
 /// ProseMirror may reshape whitespace, so the check compares normalized edges and length; it
 /// rejects an earlier draft left in front of the text and a doubled paste.
-pub(super) fn composer_holds(actual: &str, expected: &str) -> bool {
+pub(crate) fn composer_holds(actual: &str, expected: &str) -> bool {
     let actual = normalized(actual);
     let expected = normalized(expected);
     let (actual_len, expected_len) = (actual.chars().count(), expected.chars().count());

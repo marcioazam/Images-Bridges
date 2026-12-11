@@ -93,15 +93,18 @@ fn counts(recent: &[&CallRecord]) -> Counts {
     counts
 }
 
-/// Everything except `ui`; never starts Chrome or Xvfb and creates nothing.
+/// Everything except `ui`, from the calls of `tool` only; never starts Chrome or Xvfb and
+/// creates nothing. `paths` names the provider's profile and lock.
 pub async fn snapshot(
     config: &Config,
     paths: &Paths,
     state_dir: Option<&Path>,
     now: Timestamp,
+    tool: &str,
 ) -> StatusOutput {
-    let (records, _) =
+    let (mut records, _) =
         state_dir.map_or((Vec::new(), 0), |dir| read_calls(&dir.join("calls.jsonl")));
+    records.retain(|record| record.tool == tool);
     // A missing lock file means nothing ever held it; otherwise probe without waiting.
     let free = !paths.lock_file.exists() || lock_profile(paths, Instant::now()).await.is_ok();
     StatusOutput {
@@ -200,10 +203,11 @@ mod tests {
             r#"{"ts":"2026-11-25T10:00:00Z","call_id":"a","outcome":"ok"}
 {"ts":"2026-11-25T11:00:00Z","call_id":"b","outcome":"error","error_kind":"timeout"}
 {"ts":"2026-11-01T11:00:00Z","call_id":"old","outcome":"error"}
+{"ts":"2026-11-25T11:30:00Z","call_id":"nb","tool":"generate_image_nanobanana","outcome":"error","error_kind":"login_required"}
 "#,
         )
         .unwrap();
-        let status = snapshot(&config, &paths, Some(state.path()), now).await;
+        let status = snapshot(&config, &paths, Some(state.path()), now, "generate_image").await;
         assert_eq!(status.version, env!("CARGO_PKG_VERSION"));
         assert!(!status.profile_exists);
         assert_eq!(status.lock, "free");
@@ -212,5 +216,19 @@ mod tests {
         assert_eq!((status.calls_24h.total, status.calls_24h.ok), (2, 1));
         assert!(status.ui.is_none());
         assert!(!paths.home.exists(), "a status snapshot creates nothing");
+        let flow = snapshot(
+            &config,
+            &paths.flow(),
+            Some(state.path()),
+            now,
+            "generate_image_nanobanana",
+        )
+        .await;
+        assert_eq!(
+            flow.login, "login_required",
+            "each provider has its own login"
+        );
+        assert_eq!(flow.last_call.as_ref().unwrap().call_id, "nb");
+        assert_eq!(flow.calls_24h.total, 1);
     }
 }

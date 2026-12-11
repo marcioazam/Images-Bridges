@@ -144,7 +144,7 @@ fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String>
 
 /// Validates every image first (any non-PNG/WebP/JPEG fails the whole call with nothing
 /// written), then saves them in order; a failed write removes the files already saved.
-pub(super) fn save_all(
+pub(crate) fn save_all(
     out_dir: &Path,
     utc_ms: i64,
     pid: u32,
@@ -247,7 +247,7 @@ pub(super) fn output_stem(filename: Option<&str>, saved: &Path, n: usize, total:
 
 /// Copies every saved image into `dir` (created when missing); a failure removes the copies
 /// already made. `out/` keeps its own files either way.
-pub(super) fn copy_to_output(
+pub(crate) fn copy_to_output(
     dir: &Path,
     filename: Option<&str>,
     saved: &mut [SavedImage],

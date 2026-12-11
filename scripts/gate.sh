@@ -41,6 +41,16 @@ structure() {
   echo "structure ok"
 }
 
+# libtest's --skip matches substrings, so the coverage stage's --skip live_ also drops any test whose
+# name merely contains live_ (2026-11-25: a_stale_socket_file_is_not_a_live_display; 2026-12-11:
+# check_ui_maps_elements_and_live_options_without_sending). Only tests/live.rs may use it.
+live_names() {
+  local hits
+  hits=$(git ls-files '*.rs' | grep -v '^tests/live\.rs$' | xargs grep -nE 'fn [A-Za-z0-9_]*live_' || true)
+  [ -z "${hits}" ] || die "live_ in a function name outside tests/live.rs (--skip live_ would skip it): ${hits}"
+  echo "test names ok"
+}
+
 stage_static() {
   need cargo "rustup; toolchain from rust-toolchain.toml"
   step "fmt"
@@ -51,6 +61,8 @@ stage_static() {
   cargo clippy --locked --all-targets --no-default-features -- -D warnings
   step "structure"
   structure
+  step "test names (only tests/live.rs may contain live_)"
+  live_names
   step "systemd unit"
   if command -v systemd-analyze >/dev/null 2>&1; then
     systemd-analyze --user verify infra/*.service
