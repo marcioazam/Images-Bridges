@@ -61,7 +61,9 @@ struct PageState {
     signin: bool,
 }
 
-/// What the composer and the grid show; `ids` in grid order, pending = tiles still at N%.
+/// What the composer and the grid show; `ids` in grid order. `pending` = tiles still generating
+/// (`N%`) or waiting in the queue ("Na fila"); a tile with neither, no image and failure text is
+/// in `failures`.
 #[derive(Debug, Deserialize, Clone, Default)]
 pub(super) struct GridState {
     pub ids: Vec<String>,
@@ -84,18 +86,23 @@ fn page_state_script() -> String {
 }
 
 /// Tiles in grid order. A failed tile has no image and an error text; the snackbar is read too.
+/// The status (`N%`, queue, failure) is read from the tile minus its prompt (`.subtitle`): the
+/// words the user typed are never progress or failure. A queued tile has two signs (css and
+/// text/aria): `flow-pending-tile`/`.queued`/the cancel button, or "Na fila"/"Queued"/"In queue".
 fn grid_state_script() -> String {
     script(&format!(
         r#"const tiles = [...document.querySelectorAll('flow-image-tile')];
+const status = (tile) => {{ const c = tile.cloneNode(true); c.querySelectorAll('.subtitle').forEach((e) => e.remove()); return text(c); }};
 const ids = [], titles = [], failures = [];
 let pending = 0, progress = null;
 for (const tile of tiles) {{
   const img = tile.querySelector('img[data-media-id]');
   if (img) {{ ids.push(img.dataset.mediaId); titles.push(norm(tile.querySelector('.footer-title')?.textContent)); continue; }}
-  const words = text(tile);
+  const words = status(tile);
   const percent = words.match(/(\d{{1,3}})\s?%/);
   if (percent) {{ pending += 1; progress = Math.max(progress || 0, Number(percent[1])); continue; }}
-  if (/falh|erro|não foi possível|não é possível|failed|error|couldn|unable|polític|policy|viol|insegur|unsafe/i.test(words)) failures.push(words);
+  if (/falh|erro|não foi possível|não é possível|failed|error|couldn|unable|polític|policy|viol|insegur|unsafe/i.test(words)) {{ failures.push(words); continue; }}
+  if (tile.querySelector('flow-pending-tile, .queued, .cancel-button, button[aria-label="Cancelar"], button[aria-label="Cancel"]') || /\b(na fila|queued|in queue)\b/i.test(words)) pending += 1;
 }}
 const bar = firstVisible('mat-snack-bar-container, .mat-mdc-snack-bar-container, [role=alert], [role=status]');
 const composer = firstVisible({composer});
@@ -691,7 +698,9 @@ mod tests {
     #[test]
     fn scripts_and_messages() {
         assert!(page_state_script().contains("accounts.google.com"));
-        assert!(grid_state_script().contains("flow-image-tile"));
+        let grid = grid_state_script();
+        assert!(grid.contains("flow-image-tile"));
+        assert!(grid.contains("flow-pending-tile") && grid.contains("na fila|queued|in queue"));
         assert_eq!(clip(&"x".repeat(900)).len(), FAILURE_MAX_CHARS);
         assert_eq!(
             timeout_message(Duration::from_secs(30)),

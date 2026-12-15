@@ -153,9 +153,24 @@ Depois de aplicar, o fluxo relê o painel inteiro (modelo, proporção, cada gru
   - O `alt` é igual para upload e geração: "Bloco mostrando a imagem de um usuário".
   - Rodapé `button.footer-left[aria-label=<título>]` > `span.footer-title`. Num upload o título é o nome do arquivo.
   - `src`: `https://flow.google.com/asb/<token>=s512-rw` (miniatura WebP de 512 px).
-- **Bloco pendente:** `flow-image-tile` sem `img`, com `N%` e o comando.
-- **Falha:** o bloco mostra texto como "Falha na geração" ou o Flow abre um `mat-snack-bar-container`. O fluxo devolve
-  `no_image` com esse texto.
+- **Estados do bloco** (sem `img[data-media-id]`, salvo o pronto). O status sai do bloco **sem o prompt**
+  (`.footer .subtitle`): palavras do comando nunca viram progresso nem falha.
+  - **Pendente `N%`:** `flow-image-tile` > `flow-pending-tile` com `N%` na área de status (cabeçalho). A marcação exata do
+    "N%" não foi capturada; o fluxo lê o texto do bloco menos o `.subtitle`.
+  - **Na fila:** `flow-image-tile > flow-pending-tile.queued`. Capturado em 2026-12-14 (marcação em
+    [2026-12-15](2026-12-15-nanobanana-bloco-na-fila.md)):
+    - `.header-title` = "Na fila" (dentro de `.header-leading.queued`);
+    - o prompt em `.footer .subtitle`;
+    - botão `button.cancel-button[aria-label=Cancelar]` em `.cancel-button-wrapper`;
+    - sem "N%". A fila é curta (o bloco ganhou imagem ~60 s depois) e o fluxo espera: conta como pendente.
+    - Duas estratégias: css (`flow-pending-tile`, `.queued`, `.cancel-button`, `aria-label` Cancelar/Cancel) e texto do
+      status ("Na fila", "Queued", "In queue").
+  - **Falho:** o texto de falha na área de status ("Falha na geração", "error", "policy", …) ou um `mat-snack-bar-container`.
+    O fluxo devolve `no_image` com esse texto. A marcação do bloco falho não foi capturada: o fixture a supõe com o
+    texto no `.header-title` e sem o botão de cancelar.
+  - **Pronto:** `img.image[data-media-id]` (acima).
+  - Ordem da leitura: pronto, `N%` (pendente), texto de falha, sinais de fila (pendente). `GridState.pending` conta os
+    pendentes e os na fila.
 - **Linha de base:** a grade é rolada ao topo e são precisas duas leituras iguais dos ids a 700 ms (até 10 s). O fixture
   `latetiles` cobre blocos antigos que aparecem tarde.
 

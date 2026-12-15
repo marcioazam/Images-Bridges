@@ -15,8 +15,8 @@ O fixture imita o chatgpt.com e aceita modos por query, combináveis por vírgul
 (`GET /__sent`) para provar que nada foi reenviado.
 
 O fixture do Flow responde em `/flow?mode=…` (`tests/common/mod.rs::flow_url`): `ok`, `logged_out`, `agent`, `video`,
-`dirty`, `detail`, `fail`, `partial`, `snackfail`, `ignoreclick`, `deaf`, `nomenu`, `nocss`, `slow`, `latetiles`, `scrolled`, e
-`delay=<ms>` para o tempo de geração. Cada envio aceito manda as configurações vistas pela página em
+`dirty`, `detail`, `fail`, `partial`, `snackfail`, `queued`, `ignoreclick`, `deaf`, `nomenu`, `nocss`, `slow`, `latetiles`, `scrolled`, e
+`delay=<ms>` para o tempo de geração e `queue=<ms>` (com `queued`: "N%" por 2 s, depois "Na fila"). Cada envio aceito manda as configurações vistas pela página em
 `/__sent?d=<json>` (`SENT_PAYLOADS`), e os testes conferem modelo, proporção, grupos, modo, agente e chips no que
 foi enviado. Imagens falsas: `/flow-img/*` (512 px) e `/flow-dl/<id>-<1K|2K|4K>.png` (download).
 
