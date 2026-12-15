@@ -59,6 +59,74 @@ fn a_failure_snackbar_is_no_image() {
     assert_eq!(sent.len(), 1);
 }
 
+/// The status comes from the tile's status area: a "10%" in the prompt is no progress and
+/// "violet" is no failure (2026-12-15 record).
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn a_failed_tile_is_read_from_its_status_not_from_the_prompt() {
+    let (_home, mut client) = flow_session("mode=fail");
+    let prompt = "um gato violet a 10% de azul";
+    let (outcome, sent) = sends_during(|| {
+        nanobanana(
+            &mut client,
+            json!({"prompt": prompt, "timeout_seconds": 30}),
+        )
+    });
+    assert_eq!(error_kind(&outcome), "no_image", "{}", outcome.text());
+    assert!(
+        outcome.text().contains("Falha na geração"),
+        "{}",
+        outcome.text()
+    );
+    assert!(!outcome.text().contains("violet"), "{}", outcome.text());
+    assert_eq!(sent.len(), 1);
+}
+
+/// "Na fila" after a brief N%: the wait goes on until the images arrive (2026-12-15 record).
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn a_queued_tile_keeps_the_wait_going_until_the_images_arrive() {
+    let (home, mut client) = flow_session("mode=queued");
+    let (outcome, sent) = sends_during(|| nanobanana(&mut client, json!({"prompt": "um gato"})));
+    assert!(!outcome.is_error(), "{:?}", outcome.result);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(outcome.result["structuredContent"]["count"], 1);
+    let line = call_lines(home.path()).pop().unwrap();
+    let wait = line["steps"]["wait"].as_u64().unwrap();
+    assert!(wait >= 7000, "waited only {wait} ms: {line}");
+}
+
+/// The words of the prompt (`.subtitle`) never make a queued tile a failure.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn a_queued_tile_is_not_failed_by_words_in_its_prompt() {
+    let (_home, mut client) = flow_session("mode=queued");
+    let outcome = nanobanana(
+        &mut client,
+        json!({"prompt": "um gato violet, error e policy"}),
+    );
+    assert!(!outcome.is_error(), "{}", outcome.text());
+}
+
+/// A queue longer than the call ends with the call's timeout, never "terminou sem imagem".
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn a_queue_longer_than_the_call_ends_with_its_timeout() {
+    let (_home, mut client) = flow_session("mode=queued&queue=120000");
+    let (outcome, sent) = sends_during(|| {
+        nanobanana(
+            &mut client,
+            json!({"prompt": "um gato", "timeout_seconds": 30}),
+        )
+    });
+    assert_eq!(error_kind(&outcome), "timeout", "{}", outcome.text());
+    assert_eq!(sent.len(), 1);
+}
+
 /// One of two variations fails: the image that came back is returned.
 #[test]
 #[ignore = "requer Chrome + Xvfb (DISPLAY)"]

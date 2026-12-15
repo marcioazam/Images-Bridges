@@ -2,8 +2,9 @@
 <html lang="pt-BR"><head><meta charset="utf-8"><title>Fake Flow</title>
 <!-- Imitates the Google Flow project page mapped on 2026-12-11 (docs/flow-element-map.md).
      Modes (query `mode`, comma-separated): ok, logged_out, agent, video, dirty, detail, fail,
-     partial, snackfail, ignoreclick, deaf, nomenu, nocss, slow, latetiles, scrolled; `delay` (ms)
-     sets the generation length. Every accepted send fetches `/__sent?d=<settings json>` once.
+     partial, snackfail, queued, ignoreclick, deaf, nomenu, nocss, slow, latetiles, scrolled;
+     `delay` (ms) sets the generation length; `queued` shows N% for 2 s, then "Na fila" for `queue`
+     ms (default 6000) before the images. Every accepted send fetches `/__sent?d=<settings json>` once.
      The input recorder fetches `/__input?d=<json>` per click, wheel event and scripted scroll;
      `scrolled` = 40 old tiles, the grid scrolled to the end and again after each new tile. -->
 <style>
@@ -305,6 +306,22 @@
     setTimeout(() => chip.firstChild.setAttribute('aria-busy', 'false'), 400);
   }
 
+  // Pending tile as mapped on 2026-12-14 (docs/flow-element-map.md): the status is in the header
+  // (`N%`, "Na fila" or the failure text), the prompt in `.footer .subtitle`, "Cancelar" while it
+  // waits or runs. The failed layout is an assumption: the real one was never captured.
+  function pendingTile(prompt) {
+    const el = document.createElement('flow-image-tile');
+    el.innerHTML = `<flow-pending-tile><div class="container"><div class="header"><div class="header-leading">${icon('image')}<div class="header-title">0%</div></div></div>` +
+      `<div class="footer"><div class="text-content"><div class="subtitle"></div></div><div class="cancel-button-wrapper"><button type="button" class="cancel-button" aria-label="Cancelar">${icon('close')}</button></div></div></div></flow-pending-tile>`;
+    el.querySelector('.subtitle').textContent = prompt;
+    return el;
+  }
+  function status(el, words, queued = false, failed = false) {
+    el.querySelector('flow-pending-tile').classList.toggle('queued', queued);
+    el.querySelector('flow-pending-tile').classList.toggle('failed', failed);
+    el.querySelector('.header-title').textContent = words;
+    if (failed) el.querySelector('.cancel-button-wrapper').remove();
+  }
   // Send: exactly one `/__sent` per accepted send, pending tiles at N%, then images.
   const delay = Number(q.get('delay')) || (has('slow') ? 12000 : 1500);
   function send() {
@@ -320,19 +337,21 @@
       return;
     }
     const count = Number(state.qty.slice(1));
+    const queue = has('queued') ? (Number(q.get('queue')) || 6000) : 0;
+    const runFor = queue ? 2000 : delay;
     for (let n = 0; n < count; n += 1) {
-      const pending = document.createElement('flow-image-tile');
-      pending.innerHTML = `${icon('image')} <span class="pct">0%</span> ${prompt}`;
+      const pending = pendingTile(prompt);
       $('grid').prepend(pending);
       let pct = 0;
-      const timer = setInterval(() => { pct = Math.min(99, pct + 20); pending.querySelector('.pct').textContent = `${pct}%`; }, delay / 5);
+      const timer = setInterval(() => { pct = Math.min(99, pct + 20); status(pending, `${pct}%`); }, runFor / 5);
+      if (queue) setTimeout(() => { clearInterval(timer); status(pending, 'Na fila', true); }, runFor - 50);
       setTimeout(() => {
         clearInterval(timer);
-        if (has('fail') || (has('partial') && n === 1)) { pending.innerHTML = `${icon('warning')} Falha na geração. Tente outro comando.`; return; }
+        if (has('fail') || (has('partial') && n === 1)) { status(pending, 'Falha na geração. Tente outro comando.', false, true); return; }
         const id = uuid();
         pending.replaceWith(tile(id, `Gerada ${n + 1}`, `/flow-img/${id}.png`));
         if (has('scrolled')) scrollGrid(400);
-      }, delay + n * 200);
+      }, runFor + queue + n * 200);
     }
   }
   if (!has('deaf') && !has('ignoreclick')) $('send').addEventListener('click', send);
