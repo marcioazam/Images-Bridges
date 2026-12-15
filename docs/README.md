@@ -26,6 +26,7 @@ Não são movidos nem editados retrocativamente: são citados em `src/chatgpt/se
 | [2026-12-11-nanobanana-flow.md](2026-12-11-nanobanana-flow.md) | Provedor NanoBanana (Google Flow): mapa da UI, tools, prompts, harness do nycode, E2E e ledger |
 | [2026-12-11-nanobanana-humano-desempenho.md](2026-12-11-nanobanana-humano-desempenho.md) | NanoBanana mais rápido e com interação de pessoa: cursor humano, roda do mouse, aviso de download e sessão quente |
 | [2026-12-15-nanobanana-bloco-na-fila.md](2026-12-15-nanobanana-bloco-na-fila.md) | NanoBanana: bloco "Na fila" conta como pendente e o status sai do bloco, não do prompt (bug `no_image` após 7–8 s) |
+| [2026-12-15-teste-fechamento-ocioso.md](2026-12-15-teste-fechamento-ocioso.md) | Teste instável do fechamento ocioso (`warm::the_browser_closes_after_the_idle_time…`): espera limitada pelo apagar do estado |
 
 ## Evidência
 

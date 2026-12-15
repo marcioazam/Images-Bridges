@@ -204,7 +204,13 @@ fn the_browser_closes_after_the_idle_time_with_the_client_alive() {
         !browser_is_open(&home)
     });
     eprintln!("MEASURE idle close (2 s limit): Chrome gone {took:?} after the call");
-    assert!(!state_file(&home).exists(), "the closer erased the state");
+    // The closer kills the group, sweeps the profile and only then erases the state: the state
+    // may outlive the processes by a moment (slow runners), but the closer must still erase it.
+    wait_until(
+        Duration::from_secs(5),
+        "the closer to erase the state",
+        || !state_file(&home).exists(),
+    );
     let warm = warm_browser(&mut client);
     assert_eq!(warm["open"], false, "{warm}");
     generate(&mut client);
