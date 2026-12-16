@@ -96,8 +96,9 @@ partida, a carga e o diálogo de direitos dos uploads.
 2. Com `check_ui: true`: abre a home do ChatGPT ou o projeto do Flow e diz a estratégia de cada elemento, sem clicar
    em enviar; no Flow também lê modelos, proporções, grupos e créditos do painel.
 3. `azam-images-bridge report --since 24h` (ou `--json`): ok/erro, erros por tipo, p50/p95 por passo, estratégias.
-4. O erro devolvido cita `call_id` e, quando há, a pasta `artifacts/<call_id>/` com `screenshot.png`, DOM,
-   `elements.json` e console.
+4. O erro devolvido cita `call_id` e, quando há, a pasta `artifacts/<call_id>/` com `screenshot.png`, DOM do `<main>`
+   (`dom.html`), `overlays.html` (os diálogos visíveis fora do `<main>`, como o modal de anúncio do Flow; até 200 KB,
+   só quando há algum), `elements.json` e console.
 
 ### Por `error_kind`
 

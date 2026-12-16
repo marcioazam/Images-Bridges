@@ -22,7 +22,7 @@ const CHECK_WAITS: u32 = 10;
 const MAX_TRIES: u32 = 2;
 
 /// A visible step counter ("1 / 5") and the tour's next button, for the finder and the signs.
-const TOUR_HELPERS: &str = r"const steps = (e) => /^\s*\d+\s*\/\s*\d+\s*$/.test(e.textContent || '') && visible(e);
+pub(super) const TOUR_HELPERS: &str = r"const steps = (e) => /^\s*\d+\s*\/\s*\d+\s*$/.test(e.textContent || '') && visible(e);
 const next = (e) => visible(e) && /^(Avançar|Next)$/.test(text(e));";
 
 /// Css side of `tour_skip`: a visible button whose text is exactly Pular or Skip, inside a
@@ -121,6 +121,20 @@ impl BrowserSession {
             "Flow onboarding tour dismissed"
         );
         Ok(true)
+    }
+
+    /// What takes the pointer from the whole page while a click waits covered at `point`: the
+    /// onboarding tour, else an announcement modal (`modal.rs`). `true` when one was dismissed.
+    pub(super) async fn uncover(
+        &self,
+        watch: &mut TourWatch,
+        point: (f64, f64),
+    ) -> Result<bool, FlowError> {
+        if Box::pin(self.dismiss_tour()).await? {
+            watch.tried();
+            return Ok(true);
+        }
+        self.dismiss_modal(Some(point)).await
     }
 
     /// Logs what sits on the point of `name` that never took the click.

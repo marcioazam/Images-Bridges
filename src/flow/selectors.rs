@@ -12,6 +12,7 @@ use tokio::time::{sleep, Instant};
 use tracing::warn;
 
 mod cover;
+mod modal;
 
 const POLL: Duration = Duration::from_millis(250);
 /// Re-check of an element that is there but covered (a menu still animating open).
@@ -606,11 +607,11 @@ impl BrowserSession {
                         self.warn_covered(find.name, hit.x, hit.y).await;
                         return Err(covered(find.name));
                     }
-                    // An onboarding tour takes the pointer from the whole page: skip it, keep waiting.
+                    // An onboarding tour or an announcement modal takes the pointer from the whole
+                    // page: close it, keep waiting.
                     if tour.due(find.name, approach.waits) {
                         let started = Instant::now();
-                        if Box::pin(self.dismiss_tour()).await? {
-                            tour.tried();
+                        if self.uncover(&mut tour, (hit.x, hit.y)).await? {
                             deadline += started.elapsed();
                             continue;
                         }
