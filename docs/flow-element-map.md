@@ -1,12 +1,14 @@
 # Mapa de elementos do Google Flow (NanoBanana)
 
 Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, `asset_item`, `size_item`) e
-`src/flow/download.rs` (`tile_menu`, `toast_dismiss`) e `src/browser/human.rs` (cursor, roda e pausas).
+`src/flow/download.rs` (`tile_menu`, `toast_dismiss`), `src/flow/selectors/cover.rs` (`tour_skip`) e
+`src/browser/human.rs` (cursor, roda e pausas).
 - **Como os elementos são achados:** as estratégias são tentadas na ordem **css → aria**. A primeira que acha vence, vai
   para `calls.jsonl` (`strategies.<elemento>`) e é logada (`warn` quando não é css).
 - **Teclado:** entra só onde a UI aceita:
   - Enter **uma** vez no composer como fallback do envio (ADR 0007);
-  - Escape para fechar menus.
+  - Escape para fechar menus;
+  - Escape para fechar o tour de boas-vindas quando o "Pular" dele não recebe o clique.
 - **Mapa:** UI real, projeto logado, mapeada por CDP sem enviar nada em 2026-12-11 (scripts e capturas na tarefa,
   [registro](2026-12-11-nanobanana-flow.md)). Decisão: [ADR 0011](decisions/0011-provedor-nanobanana-google-flow.md).
 
@@ -37,7 +39,19 @@ Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, 
     (`toast_dismiss`) entre uma imagem e a próxima e espera até 2 s o aviso sumir. O prazo de 15 s do `tile_menu` fica
     como rede, e nele o aviso também é dispensado.
   - Se o elemento continua coberto ou animando até o fim do prazo, o erro é ``elemento `X` coberto ou em animação no
-    Flow: o clique não chegaria nele`` (`element_not_found`).
+    Flow: o clique não chegaria nele`` (`element_not_found`), com um log `warn` que descreve o que está no ponto do
+    clique (tag, role e até 3 classes; sem texto, URL ou id).
+  - **Tour de boas-vindas** (visto no Flow real em 2026-12-16, [registro](2026-12-16-nanobanana-tour-do-flow.md)): um
+    popover branco ancorado no item "Conversas" da barra lateral, com contador `1 / 5`, texto sobre as novidades,
+    "Avançar" e "Pular". Uma camada da tela inteira toma o ponteiro, então nenhum clique chega ao alvo. A marcação
+    nunca foi capturada (fica fora do `<main>` do artefato), e por isso o achado é por texto e role, não por classe.
+    - Proativo: no início do `prepare`, antes do primeiro clique, um tour visível é fechado com um clique humano em
+      "Pular" (`tour_skip`), e o fluxo espera até 2 s ele sumir.
+    - Reativo: dentro de `flow_click`, a cada 10 leituras com o alvo achado mas sem receber o ponteiro, o fluxo procura o
+      tour; se houver, pula e segue esperando no mesmo prazo (o tempo do clique no tour não conta). No máximo 2
+      tentativas por clique; depois disso vale o erro `coberto` de sempre.
+    - Se o "Pular" não recebe o clique em 2 s, Escape (`strategies.tour_skip = "key"`). Nada além do "Pular" é
+      clicado.
   - Achados pela árvore ARIA não têm esse teste. A árvore só entra depois de 1,2 s, quando o menu já assentou.
   - O Iniciar geração desabilitado também não recebe o ponteiro, mas o envio tem lógica própria: espera habilitar.
 - **Interação humana** (`src/browser/human.rs`; só o Flow, o GPT segue com `click_at`, D3 do
@@ -93,6 +107,7 @@ Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, 
 | `asset_item` | `button.asset-item`, `[role=option]` com o nome único do arquivo | option contém: o nome | — |
 | `download_size` | `[role=menuitem]` do overlay que começa com `1K`, `2K` ou `4K` (original: texto "original") | menuitem contém: o tamanho | Escape fecha |
 | `toast_dismiss` | botão visível de `mat-snack-bar-container` (ou `.mat-mdc-snack-bar-container`) com texto Dispensar / Dismiss | button: Dispensar, Dismiss | — |
+| `tour_skip` | `button`/`[role=button]` visível com texto exato Pular / Skip, num contêiner (até 6 níveis acima) que também mostra um contador `^\s*\d+\s*/\s*\d+\s*$` ou tem um botão Avançar / Next | button: Pular, Skip (nome exato; só vale com um contador ou um Avançar/Next visível na página) | Escape, só com o tour detectado e o Pular sem receber o clique |
 
 ## Estrutura real e receitas
 

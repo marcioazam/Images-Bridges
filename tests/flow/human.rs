@@ -1,11 +1,12 @@
 //! Human pacing against the fake Flow (Chrome + Xvfb), read from the fixture's input recorder
 //! (`/__input`): clicks with their mouse moves, hold time and landing point, wheel events and
 //! scripted scrolls, plus the download notice dismissed between two images
-//! (docs/2026-12-11-nanobanana-humano-desempenho.md, A6–A8). Measurements go to stderr
+//! (docs/2026-12-11-nanobanana-humano-desempenho.md, A6–A8) and the onboarding tour skipped
+//! (docs/2026-12-16-nanobanana-tour-do-flow.md). Measurements go to stderr
 //! (`--nocapture`) as `MEASURE …` lines.
 
 use crate::common::*;
-use crate::{flow_session, nanobanana};
+use crate::{flow_session, nanobanana, reference_files, sends_during};
 use serde_json::{json, Value};
 use serial_test::serial;
 use std::{thread, time::Duration};
@@ -167,4 +168,113 @@ fn the_cursor_enters_the_download_submenu_along_its_row() {
         );
         assert!(!outcome.is_error(), "{download}: {:?}", outcome.result);
     }
+}
+
+/// Click targets of the input records, in order.
+fn click_targets(records: &[Value]) -> Vec<String> {
+    of_kind(records, "click")
+        .iter()
+        .filter_map(|click| click["target"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The Flow onboarding tour (2026-12-16 record) covers the whole page from the start: it is
+/// skipped by one click on "Pular" before any other click, and the generation goes on.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn an_onboarding_tour_on_the_page_is_skipped_before_the_first_click() {
+    let (home, mut client) = flow_session("mode=ok&tour=0");
+    let ((outcome, sent), records) = inputs_during(|| {
+        sends_during(|| nanobanana(&mut client, json!({"prompt": "um farol na neblina"})))
+    });
+    assert!(!outcome.is_error(), "{:?}", outcome.result);
+    assert_eq!(sent.len(), 1, "sent once: {sent:?}");
+    let targets = click_targets(&records);
+    assert_eq!(
+        targets.first().map(String::as_str),
+        Some("Pular"),
+        "{targets:?}"
+    );
+    assert_eq!(
+        targets.iter().filter(|target| *target == "Pular").count(),
+        1,
+        "{targets:?}"
+    );
+    assert!(
+        !targets.iter().any(|target| target == "Avançar"),
+        "{targets:?}"
+    );
+    let line = call_lines(home.path()).pop().unwrap();
+    assert_eq!(line["strategies"]["tour_skip"], "css", "{line}");
+}
+
+/// A tour that shows up mid-call over the upload button (here: right after the "+" click) is
+/// skipped from inside the click wait, and the upload goes on in the same call.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn a_tour_that_appears_over_the_upload_button_is_skipped_and_the_upload_goes_on() {
+    let (_refs, paths) = reference_files(1);
+    let (home, mut client) = flow_session("mode=ok&tour=0&tour_on=add");
+    let ((outcome, sent), records) = inputs_during(|| {
+        sends_during(|| {
+            nanobanana(
+                &mut client,
+                json!({"prompt": "o gato da imagem", "reference_images": paths}),
+            )
+        })
+    });
+    assert!(!outcome.is_error(), "{:?}", outcome.result);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["chips"], 1, "{sent:?}");
+    let targets = click_targets(&records);
+    let skip = targets.iter().position(|target| target == "Pular");
+    let upload = targets
+        .iter()
+        .position(|target| target.contains("Fazer upload"));
+    assert!(
+        skip.is_some() && upload.is_some() && skip < upload,
+        "{targets:?}"
+    );
+    let line = call_lines(home.path()).pop().unwrap();
+    assert_eq!(line["strategies"]["tour_skip"], "css", "{line}");
+}
+
+/// A tour whose "Pular" does not take the pointer is closed with Escape, and only then.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn a_tour_whose_skip_button_ignores_the_pointer_is_closed_with_escape() {
+    let (home, mut client) = flow_session("mode=ok&tour=0&tour_skip=0");
+    let ((outcome, sent), records) =
+        inputs_during(|| sends_during(|| nanobanana(&mut client, json!({"prompt": "um farol"}))));
+    assert!(!outcome.is_error(), "{:?}", outcome.result);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let targets = click_targets(&records);
+    assert!(
+        !targets
+            .iter()
+            .any(|target| target == "Pular" || target == "Avançar"),
+        "{targets:?}"
+    );
+    let line = call_lines(home.path()).pop().unwrap();
+    assert_eq!(line["strategies"]["tour_skip"], "key", "{line}");
+}
+
+/// Without a tour nothing changes: no click on a tour button and no `tour_skip` strategy.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn without_a_tour_no_extra_click_is_made() {
+    let (home, mut client) = flow_session("mode=ok");
+    let (outcome, records) =
+        inputs_during(|| nanobanana(&mut client, json!({"prompt": "um farol"})));
+    assert!(!outcome.is_error(), "{:?}", outcome.result);
+    let targets = click_targets(&records);
+    for tour in ["Pular", "Skip", "Avançar", "Next"] {
+        assert!(!targets.iter().any(|target| target == tour), "{targets:?}");
+    }
+    let line = call_lines(home.path()).pop().unwrap();
+    assert!(line["strategies"]["tour_skip"].is_null(), "{line}");
 }

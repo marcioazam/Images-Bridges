@@ -11,6 +11,8 @@ use std::time::Duration;
 use tokio::time::{sleep, Instant};
 use tracing::warn;
 
+mod cover;
+
 const POLL: Duration = Duration::from_millis(250);
 /// Re-check of an element that is there but covered (a menu still animating open).
 pub(super) const SETTLE_POLL: Duration = Duration::from_millis(50);
@@ -69,6 +71,7 @@ pub(super) enum Target {
     Include,
     DownloadItem,
     ToastDismiss,
+    TourSkip,
 }
 
 fn selector(css: &str) -> String {
@@ -77,7 +80,7 @@ fn selector(css: &str) -> String {
 
 impl Target {
     #[cfg(test)]
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Composer,
         Self::Send,
         Self::Settings,
@@ -91,6 +94,7 @@ impl Target {
         Self::Include,
         Self::DownloadItem,
         Self::ToastDismiss,
+        Self::TourSkip,
     ];
 
     pub fn find(self) -> Find<'static> {
@@ -188,6 +192,8 @@ impl Target {
                     &["Dispensar", "Dismiss"],
                     false,
                 ),
+                // The onboarding tour's skip button (cover.rs).
+                Self::TourSkip => (cover::TOUR_SKIP, cover::skip_css(), "button", &cover::SKIP_NAMES, false),
             };
         Find {
             name,
@@ -587,6 +593,7 @@ impl BrowserSession {
         }
         let mut deadline = Instant::now() + wait;
         let mut approach = Approach::new(self.draw_landing());
+        let mut tour = cover::TourWatch::default();
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let hit = self.flow_locate_at(find, left, approach.landing).await?;
@@ -596,7 +603,17 @@ impl BrowserSession {
                 Step::Moved => deadline += moving.elapsed(),
                 Step::Waiting => {
                     if Instant::now() >= deadline {
+                        self.warn_covered(find.name, hit.x, hit.y).await;
                         return Err(covered(find.name));
+                    }
+                    // An onboarding tour takes the pointer from the whole page: skip it, keep waiting.
+                    if tour.due(find.name, approach.waits) {
+                        let started = Instant::now();
+                        if Box::pin(self.dismiss_tour()).await? {
+                            tour.tried();
+                            deadline += started.elapsed();
+                            continue;
+                        }
                     }
                     sleep(SETTLE_POLL).await;
                 }
