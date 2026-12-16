@@ -373,6 +373,8 @@ impl BrowserSession {
 
     /// Flow agent off (it would answer instead of generating) and an empty composer.
     async fn prepare_composer(&self) -> Result<(), FlowError> {
+        // An onboarding tour (2026-12-16) takes the pointer from every click: skip it first.
+        self.dismiss_tour().await?;
         let agent = Target::Agent.find();
         match self.flow_find(&agent, true).await? {
             Some((strategy, hit)) if hit.pressed.as_deref() == Some("true") => {

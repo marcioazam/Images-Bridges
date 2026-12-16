@@ -6,7 +6,11 @@
      `delay` (ms) sets the generation length; `queued` shows N% for 2 s, then "Na fila" for `queue`
      ms (default 6000) before the images. Every accepted send fetches `/__sent?d=<settings json>` once.
      The input recorder fetches `/__input?d=<json>` per click, wheel event and scripted scroll;
-     `scrolled` = 40 old tiles, the grid scrolled to the end and again after each new tile. -->
+     `scrolled` = 40 old tiles, the grid scrolled to the end and again after each new tile.
+     Onboarding tour (real Flow, 2026-12-16): `tour=<ms>` shows it that long after load (after the
+     first "+" click with `tour_on=add`): a full-viewport layer that takes the pointer and a popover
+     with "1 / 5", "Avançar" (next step; the last one closes) and "Pular" (closes); Escape closes
+     it too; `tour_skip=0` makes "Pular" ignore the pointer. -->
 <style>
   body { font-family: sans-serif; margin: 0; }
   cdk-virtual-scroll-viewport { display: block; height: 420px; overflow: auto; padding: 8px; }
@@ -38,6 +42,9 @@
   mat-snack-bar-container.toast { left: 0; right: 0; top: 0; height: 56px; z-index: 30; }
   flow-image-ingredient-chip { display: inline-block; }
   [hidden] { display: none !important; }
+  .tour-layer { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.3); }
+  .tour-popover { position: fixed; left: 16px; top: 120px; width: 300px; z-index: 1001; background: #fff; padding: 12px; display: block; }
+  .tour-popover.no-skip .tour-skip { pointer-events: none; }
 </style></head>
 <body>
 <div id="about" hidden><h1>Flow</h1><a href="https://accounts.google.com/ServiceLogin" aria-label="Sign in">Sign in</a></div>
@@ -263,7 +270,7 @@
   }
 
   // References: picker, native chooser, one-time rights dialog, "Enviando" then ready.
-  $('add').addEventListener('click', () => { $('picker').hidden = false; $('detail').hidden = true; });
+  $('add').addEventListener('click', () => { $('picker').hidden = false; $('detail').hidden = true; if (q.get('tour_on') === 'add') showTour(); });
   $('upload').addEventListener('click', () => {
     const input = document.createElement('input');
     input.type = 'file'; input.multiple = true; input.accept = 'image/*'; input.hidden = true;
@@ -356,6 +363,34 @@
   }
   if (!has('deaf') && !has('ignoreclick')) $('send').addEventListener('click', send);
   if (!has('deaf')) $('composer').addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(); } });
+
+  // Onboarding tour as seen on the real Flow (2026-12-16): its markup was never captured, only its
+  // looks and behavior (a layer over the whole page takes the pointer; a popover with a step counter,
+  // the text, "Avançar" and "Pular"). Shown once.
+  let toured = false;
+  function showTour() {
+    if (toured || !q.has('tour')) return;
+    toured = true;
+    setTimeout(() => {
+      const layer = document.createElement('div');
+      layer.className = 'tour-layer';
+      const pop = document.createElement('div');
+      pop.className = 'tour-popover' + (q.get('tour_skip') === '0' ? ' no-skip' : '');
+      pop.innerHTML = '<span class="tour-steps">1 / 5</span><p>Fizemos algumas atualizações importantes no Google Flow! "Chats" abre um modo de criação em tela cheia com o agente do Flow aprimorado.</p><button type="button" class="tour-skip">Pular</button> <button type="button" class="tour-next">Avançar</button>';
+      let step = 1;
+      const close = () => { layer.remove(); pop.remove(); document.removeEventListener('keydown', onKey, true); };
+      const onKey = (event) => { if (event.key === 'Escape') close(); };
+      pop.querySelector('.tour-skip').addEventListener('click', close);
+      pop.querySelector('.tour-next').addEventListener('click', () => {
+        if (step === 5) { close(); return; }
+        step += 1;
+        pop.querySelector('.tour-steps').textContent = `${step} / 5`;
+      });
+      document.addEventListener('keydown', onKey, true);
+      document.body.append(layer, pop);
+    }, Number(q.get('tour')) || 0);
+  }
+  if (q.get('tour_on') !== 'add') showTour();
 })();
 </script>
 </body></html>

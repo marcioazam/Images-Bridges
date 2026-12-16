@@ -59,6 +59,11 @@ textos de erro com prefixo estável), os subcomandos e as variáveis `AZAM_IMAGE
 
 - Prompts longos (várias linhas) não eram enviados: o clique no Send caía no texto e a pílula `Create image` era
   apagada (#1).
+- NanoBanana: o tour de boas-vindas do Google Flow (2026-12-16) tomava o ponteiro da página inteira e toda chamada
+  falhava com `element_not_found` ("elemento `upload` coberto…"). O fluxo agora pula o tour com um clique em "Pular"
+  antes do primeiro clique e, se ele aparecer no meio, de dentro da espera do clique (até 2 vezes por clique); Escape
+  quando o "Pular" não recebe o clique. Estratégia em `strategies.tour_skip`; erros sem mudança
+  ([registro](docs/2026-12-16-nanobanana-tour-do-flow.md)).
 
 ### Security
 
