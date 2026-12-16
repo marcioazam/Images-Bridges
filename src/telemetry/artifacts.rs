@@ -206,6 +206,32 @@ pub async fn capture(session: &BrowserSession, call_id: &str, state_dir: &Path) 
     }
 }
 
+/// Saves the HTML a read-only UI check read (`nanobanana_status` with `check_ui`) under
+/// `$STATE/artifacts/check-<uuid>/`, like `dom.html`: dir 0700, files 0600, at most
+/// `OVERLAYS_MAX_BYTES` (200 KB) in total, retention `KEEP`. Empty files are skipped; `None`
+/// when nothing was saved. Never fails the check.
+pub fn save_check(state_dir: &Path, files: &[(&str, &str)]) -> Option<PathBuf> {
+    let root = state_dir.join("artifacts");
+    let dir = root.join(format!("check-{}", uuid::Uuid::now_v7().simple()));
+    if files.iter().all(|(_, text)| text.is_empty()) {
+        return None;
+    }
+    if let Err(error) = private_dir(&root).and_then(|()| private_dir(&dir)) {
+        warn!(%error, "could not create the check artifact directory");
+        return None;
+    }
+    let mut left = OVERLAYS_MAX_BYTES;
+    for (name, text) in files.iter().filter(|(_, text)| !text.is_empty()) {
+        let kept = truncate_utf8(text, left);
+        left -= kept.len();
+        if let Err(error) = write_private(&dir.join(name), kept.as_bytes()) {
+            warn!(%error, name, "could not write a check artifact");
+        }
+    }
+    prune(&root, KEEP);
+    Some(dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,6 +317,34 @@ mod tests {
         ] {
             assert!(script.contains(part), "{part} in {script}");
         }
+    }
+
+    #[test]
+    fn check_artifacts_are_private_and_share_200_kb() {
+        let state = tempfile::tempdir().unwrap();
+        assert!(save_check(state.path(), &[("a.html", "")]).is_none());
+        let big = "é".repeat(OVERLAYS_MAX_BYTES);
+        let dir = save_check(
+            state.path(),
+            &[("agent_settings.html", "<div/>"), ("commands.html", &big)],
+        )
+        .unwrap();
+        assert!(dir.starts_with(state.path().join("artifacts")));
+        assert!(dir
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("check-"));
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join("agent_settings.html")), 0o600);
+        let total = fs::metadata(dir.join("agent_settings.html")).unwrap().len()
+            + fs::metadata(dir.join("commands.html")).unwrap().len();
+        assert!(total <= OVERLAYS_MAX_BYTES as u64, "{total}");
+        assert!(
+            fs::read_to_string(dir.join("commands.html")).is_ok(),
+            "valid UTF-8"
+        );
     }
 
     #[test]

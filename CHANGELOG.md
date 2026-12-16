@@ -34,6 +34,13 @@ textos de erro com prefixo estável), os subcomandos e as variáveis `AZAM_IMAGE
   - fecham sozinhos depois de `AZAM_IMAGES_FLOW_IDLE_SECONDS` (padrão 300; `0` desliga), na saída do `serve`, em
     toda falha e antes de `login --nanobanana`;
   - `nanobanana_status` ganha o campo aditivo `warm_browser`.
+- NanoBanana: sonda só leitura do compositor do agente do Google Flow (redesenho de 2026-12-16), etapa 1
+  ([registro](docs/2026-12-16-nanobanana-flow-redesenhado.md)). `nanobanana_status` com `check_ui` não aborta mais
+  quando o gatilho de configurações some (`settings: "missing"`, `options: null`), mapeia o elemento novo
+  `agent_settings` e ganha o campo aditivo `agent` (modo, diálogo de configurações do agente lido sem escolher nada,
+  até 4 menus, `artifacts_dir` com `agent_settings.html`). A entrada nova `probe_commands` (só com `check_ui`) digita
+  um `/`, lê os comandos sugeridos (`agent.commands`, `commands.html`) e o apaga. Uma geração nesse modo segue
+  falhando em `settings`, com o mesmo `error_kind` e prefixo e uma dica para rodar o `check_ui`.
 
 ### Changed
 

@@ -73,6 +73,27 @@ pub fn sends_during<T>(run: impl FnOnce() -> T) -> (T, Vec<Value>) {
     (value, payloads)
 }
 
+/// What the fixture's input recorder (`/__input`) posted while `run` ran (the Chrome tests are
+/// serial).
+pub fn inputs_during<T>(run: impl FnOnce() -> T) -> (T, Vec<Value>) {
+    let first = INPUT_EVENTS.lock().unwrap().len();
+    let value = run();
+    // The recorder's fetches are keepalive and asynchronous: give them a moment to land.
+    std::thread::sleep(Duration::from_millis(500));
+    let records = INPUT_EVENTS.lock().unwrap()[first..]
+        .iter()
+        .map(|record| serde_json::from_str(record).expect("input record is JSON"))
+        .collect();
+    (value, records)
+}
+
+pub fn of_kind<'a>(records: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    records
+        .iter()
+        .filter(|record| record["kind"] == kind)
+        .collect()
+}
+
 /// `error_kind` of a failed call.
 pub fn error_kind(outcome: &CallOutcome) -> String {
     assert!(

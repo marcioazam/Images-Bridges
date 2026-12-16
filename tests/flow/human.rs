@@ -7,30 +7,11 @@
 //! (`--nocapture`) as `MEASURE …` lines.
 
 use crate::common::*;
-use crate::{error_kind, flow_session, nanobanana, reference_files, sends_during};
+use crate::{
+    error_kind, flow_session, inputs_during, nanobanana, of_kind, reference_files, sends_during,
+};
 use serde_json::{json, Value};
 use serial_test::serial;
-use std::{thread, time::Duration};
-
-/// What the recorder posted while `run` ran (the Chrome tests are serial).
-fn inputs_during<T>(run: impl FnOnce() -> T) -> (T, Vec<Value>) {
-    let first = INPUT_EVENTS.lock().unwrap().len();
-    let value = run();
-    // The recorder's fetches are keepalive and asynchronous: give them a moment to land.
-    thread::sleep(Duration::from_millis(500));
-    let records = INPUT_EVENTS.lock().unwrap()[first..]
-        .iter()
-        .map(|record| serde_json::from_str(record).expect("input record is JSON"))
-        .collect();
-    (value, records)
-}
-
-fn of_kind<'a>(records: &'a [Value], kind: &str) -> Vec<&'a Value> {
-    records
-        .iter()
-        .filter(|record| record["kind"] == kind)
-        .collect()
-}
 
 /// One `MEASURE click` line per click: the cursor path, its rest before the press and the hold,
 /// all in ms, and when it happened (page clock).
