@@ -19,7 +19,11 @@ O fixture do Flow responde em `/flow?mode=…` (`tests/common/mod.rs::flow_url`)
 `delay=<ms>` para o tempo de geração e `queue=<ms>` (com `queued`: "N%" por 2 s, depois "Na fila"). O tour de boas-vindas
 (2026-12-16) vem com `tour=<ms>` (depois da carga, ou do primeiro clique no "+" com `tour_on=add`): camada da tela
 inteira que toma o ponteiro e popover com `1 / 5`, "Avançar" e "Pular"; Escape também fecha; `tour_skip=0` faz o
-"Pular" ignorar o ponteiro. Cada envio aceito manda as configurações vistas pela página em
+"Pular" ignorar o ponteiro; `tour_on=modal` mostra o tour quando o modal de anúncio fecha. O modal de anúncio
+(2026-12-16) vem com `modal=<ms>` (depois da carga, ou do primeiro clique em "Apagar comando" com `modal_on=clear`):
+fundo da tela inteira que toma o ponteiro e um cartão `role=dialog aria-modal=true` com "A more powerful Flow",
+"Ver todos os registros de alterações" e "Começar" (gravam `changelog` e `optin` no `/__input`); Escape fecha, menos
+com `modal_esc=0`. Toda tecla Escape também vai ao `/__input` (`kind: key`). Cada envio aceito manda as configurações vistas pela página em
 `/__sent?d=<json>` (`SENT_PAYLOADS`), e os testes conferem modelo, proporção, grupos, modo, agente e chips no que
 foi enviado. Imagens falsas: `/flow-img/*` (512 px) e `/flow-dl/<id>-<1K|2K|4K>.png` (download).
 

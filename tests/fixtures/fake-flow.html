@@ -10,7 +10,14 @@
      Onboarding tour (real Flow, 2026-12-16): `tour=<ms>` shows it that long after load (after the
      first "+" click with `tour_on=add`): a full-viewport layer that takes the pointer and a popover
      with "1 / 5", "Avançar" (next step; the last one closes) and "Pular" (closes); Escape closes
-     it too; `tour_skip=0` makes "Pular" ignore the pointer. -->
+     it too; `tour_skip=0` makes "Pular" ignore the pointer; `tour_on=modal` shows it when the
+     announcement modal closes.
+     Announcement modal (real Flow, 2026-12-16): `modal=<ms>` shows it that long after load (after the
+     first "Apagar comando" click with `modal_on=clear`): a full-viewport backdrop that takes the
+     pointer and a `role=dialog aria-modal=true` card with a chip, "A more powerful Flow", a body,
+     "Ver todos os registros de alterações" (sets `window.__changelog`) and "Começar" (sets
+     `window.__optin` and closes); Escape closes it unless `modal_esc=0`. Both buttons and every
+     Escape key press are posted to `/__input` too. -->
 <style>
   body { font-family: sans-serif; margin: 0; }
   cdk-virtual-scroll-viewport { display: block; height: 420px; overflow: auto; padding: 8px; }
@@ -45,6 +52,10 @@
   .tour-layer { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.3); }
   .tour-popover { position: fixed; left: 16px; top: 120px; width: 300px; z-index: 1001; background: #fff; padding: 12px; display: block; }
   .tour-popover.no-skip .tour-skip { pointer-events: none; }
+  .modal-backdrop { position: fixed; inset: 0; z-index: 2000; background: rgba(0, 0, 0, 0.6); }
+  .modal-card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 520px; z-index: 2001; background: #202124; color: #fff; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .modal-body { max-height: 160px; overflow: auto; }
+  .modal-footer { display: flex; justify-content: space-between; }
 </style></head>
 <body>
 <div id="about" hidden><h1>Flow</h1><a href="https://accounts.google.com/ServiceLogin" aria-label="Sign in">Sign in</a></div>
@@ -108,6 +119,7 @@
     moves = 0;
   }, true);
   document.addEventListener('wheel', () => note({ kind: 'wheel' }), { capture: true, passive: true });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') note({ kind: 'key', key: 'Escape', at: Math.round(event.timeStamp) }); }, true);
   // Scripted scrolling (scrollIntoView, scrollTop=, scrollTo, scrollBy) is counted; the page's own
   // scrolling below goes through the native setter.
   const scripted = (via) => note({ kind: 'scripted_scroll', via });
@@ -390,7 +402,38 @@
       document.body.append(layer, pop);
     }, Number(q.get('tour')) || 0);
   }
-  if (q.get('tour_on') !== 'add') showTour();
+  if (!['add', 'modal'].includes(q.get('tour_on'))) showTour();
+
+  // Announcement modal as seen on the real Flow (2026-12-16): its markup was never captured, only its
+  // looks (a dimmed page and a centred card with a chip, a title, a scrollable body and two footer
+  // buttons, no close icon). Shown once.
+  window.__optin = false;
+  window.__changelog = false;
+  let announced = false;
+  function showModal() {
+    if (announced || !q.has('modal')) return;
+    announced = true;
+    setTimeout(() => {
+      const backdrop = document.createElement('div');
+      backdrop.className = 'modal-backdrop';
+      const card = document.createElement('div');
+      card.className = 'modal-card';
+      card.setAttribute('role', 'dialog');
+      card.setAttribute('aria-modal', 'true');
+      card.setAttribute('aria-labelledby', 'modal-title');
+      card.innerHTML = '<span class="modal-chip">EARLY ACCESS · GOOGLE AI ULTRA</span><h2 id="modal-title">A more powerful Flow</h2>' +
+        '<div class="modal-body"><p>As a Flow Ultra subscriber, you get early access to a redesigned, more powerful experience.</p><ul><li>A new canvas.</li><li>Faster tools.</li></ul></div>' +
+        '<div class="modal-footer"><button type="button" class="modal-changelog">Ver todos os registros de alterações</button><button type="button" class="modal-start">Começar</button></div>';
+      const close = () => { backdrop.remove(); card.remove(); document.removeEventListener('keydown', onKey, true); if (q.get('tour_on') === 'modal') showTour(); };
+      const onKey = (event) => { if (event.key === 'Escape' && q.get('modal_esc') !== '0') close(); };
+      card.querySelector('.modal-changelog').addEventListener('click', () => { window.__changelog = true; note({ kind: 'changelog' }); });
+      card.querySelector('.modal-start').addEventListener('click', () => { window.__optin = true; note({ kind: 'optin' }); close(); });
+      document.addEventListener('keydown', onKey, true);
+      document.body.append(backdrop, card);
+    }, Number(q.get('modal')) || 0);
+  }
+  $('clear').addEventListener('click', () => { if (q.get('modal_on') === 'clear') showModal(); });
+  if (q.get('modal_on') !== 'clear') showModal();
 })();
 </script>
 </body></html>

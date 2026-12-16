@@ -1,12 +1,13 @@
 //! Human pacing against the fake Flow (Chrome + Xvfb), read from the fixture's input recorder
 //! (`/__input`): clicks with their mouse moves, hold time and landing point, wheel events and
 //! scripted scrolls, plus the download notice dismissed between two images
-//! (docs/2026-12-11-nanobanana-humano-desempenho.md, A6–A8) and the onboarding tour skipped
-//! (docs/2026-12-16-nanobanana-tour-do-flow.md). Measurements go to stderr
+//! (docs/2026-12-11-nanobanana-humano-desempenho.md, A6–A8), the onboarding tour skipped
+//! (docs/2026-12-16-nanobanana-tour-do-flow.md) and the announcement modal closed with Escape
+//! (docs/2026-12-16-nanobanana-modal-do-flow.md). Measurements go to stderr
 //! (`--nocapture`) as `MEASURE …` lines.
 
 use crate::common::*;
-use crate::{flow_session, nanobanana, reference_files, sends_during};
+use crate::{error_kind, flow_session, nanobanana, reference_files, sends_during};
 use serde_json::{json, Value};
 use serial_test::serial;
 use std::{thread, time::Duration};
@@ -277,4 +278,160 @@ fn without_a_tour_no_extra_click_is_made() {
     }
     let line = call_lines(home.path()).pop().unwrap();
     assert!(line["strategies"]["tour_skip"].is_null(), "{line}");
+}
+
+/// When the page saw an Escape key press (page clock, ms).
+fn escapes(records: &[Value]) -> Vec<f64> {
+    of_kind(records, "key")
+        .iter()
+        .filter(|key| key["key"] == "Escape")
+        .filter_map(|key| key["at"].as_f64())
+        .collect()
+}
+
+/// The announcement modal's buttons were never used: no opt-in to the redesigned Flow, no
+/// navigation to the changelog.
+fn assert_never_opted_in(records: &[Value]) {
+    for kind in ["optin", "changelog"] {
+        assert!(of_kind(records, kind).is_empty(), "{kind}: {records:#?}");
+    }
+    let targets = click_targets(records);
+    for button in ["Começar", "Ver todos os registros de alterações"] {
+        assert!(
+            !targets.iter().any(|target| target == button),
+            "{targets:?}"
+        );
+    }
+}
+
+/// The "early access" announcement modal (2026-12-16 record) covers the page from the start: one
+/// Escape closes it before any click, nothing in it is clicked, and the generation goes on.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn an_announcement_modal_on_the_page_is_closed_with_escape_before_the_first_click() {
+    let (home, mut client) = flow_session("mode=ok&modal=0");
+    let ((outcome, sent), records) = inputs_during(|| {
+        sends_during(|| nanobanana(&mut client, json!({"prompt": "um farol na neblina"})))
+    });
+    assert!(!outcome.is_error(), "{:?}", outcome.result);
+    assert_eq!(sent.len(), 1, "sent once: {sent:?}");
+    assert_never_opted_in(&records);
+    let first_click = of_kind(&records, "click")
+        .iter()
+        .filter_map(|click| click["at"].as_f64())
+        .fold(f64::INFINITY, f64::min);
+    let escapes = escapes(&records);
+    assert!(
+        escapes.first().is_some_and(|at| *at < first_click),
+        "no Escape before the first click: {records:#?}"
+    );
+    let line = call_lines(home.path()).pop().unwrap();
+    assert_eq!(line["strategies"]["modal_dismiss"], "keyboard", "{line}");
+}
+
+/// A modal that shows up mid-call (here: right after the "Apagar comando" click) over the "+" is
+/// closed with Escape from inside the click wait, and the upload goes on in the same call.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn an_announcement_modal_that_appears_over_the_add_menu_is_closed_and_the_upload_goes_on() {
+    let (_refs, paths) = reference_files(1);
+    let (home, mut client) = flow_session("mode=ok,dirty&modal=0&modal_on=clear");
+    let ((outcome, sent), records) = inputs_during(|| {
+        sends_during(|| {
+            nanobanana(
+                &mut client,
+                json!({"prompt": "o gato da imagem", "reference_images": paths}),
+            )
+        })
+    });
+    assert!(!outcome.is_error(), "{:?}", outcome.result);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["chips"], 1, "{sent:?}");
+    assert_never_opted_in(&records);
+    let line = call_lines(home.path()).pop().unwrap();
+    assert_eq!(line["strategies"]["modal_dismiss"], "keyboard", "{line}");
+}
+
+/// The tour may come right after the modal: the modal goes with Escape, then the tour with
+/// "Pular", and the generation goes on.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn an_announcement_modal_then_the_tour_are_both_closed() {
+    let (home, mut client) = flow_session("mode=ok&modal=0&tour=0&tour_on=modal");
+    let ((outcome, sent), records) =
+        inputs_during(|| sends_during(|| nanobanana(&mut client, json!({"prompt": "um farol"}))));
+    assert!(!outcome.is_error(), "{:?}", outcome.result);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_never_opted_in(&records);
+    let targets = click_targets(&records);
+    assert_eq!(
+        targets.iter().filter(|target| *target == "Pular").count(),
+        1,
+        "{targets:?}"
+    );
+    let line = call_lines(home.path()).pop().unwrap();
+    assert_eq!(line["strategies"]["modal_dismiss"], "keyboard", "{line}");
+    assert_eq!(line["strategies"]["tour_skip"], "css", "{line}");
+}
+
+/// A modal that ignores Escape: the call fails with the usual `covered` error after at most 2
+/// Escapes, nothing in the modal is clicked, and `overlays.html` keeps the dialog's markup.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn an_announcement_modal_that_ignores_escape_fails_covered_and_is_never_clicked() {
+    let (_home, mut client) = flow_session("mode=ok&modal=0&modal_esc=0");
+    let ((outcome, sent), records) =
+        inputs_during(|| sends_during(|| nanobanana(&mut client, json!({"prompt": "um farol"}))));
+    assert_eq!(error_kind(&outcome), "element_not_found");
+    let message = outcome.text();
+    assert!(
+        message.starts_with("elemento `")
+            && message.contains("` coberto ou em animação no Flow: o clique não chegaria nele"),
+        "{message}"
+    );
+    assert!(sent.is_empty(), "{sent:?}");
+    assert_never_opted_in(&records);
+    assert_eq!(escapes(&records).len(), 2, "{records:#?}");
+    let artifacts = outcome.result["structuredContent"]["artifacts_dir"]
+        .as_str()
+        .expect("a failure with a page leaves artifacts");
+    let overlays_path = std::path::Path::new(artifacts).join("overlays.html");
+    let overlays = std::fs::read_to_string(&overlays_path).expect("overlays.html");
+    assert!(
+        overlays.contains(r#"role="dialog""#) && overlays.contains("A more powerful Flow"),
+        "{overlays}"
+    );
+    let mode = std::os::unix::fs::PermissionsExt::mode(
+        &std::fs::metadata(&overlays_path).unwrap().permissions(),
+    );
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+/// Without a modal nothing changes: no Escape before the send, no click on its buttons and no
+/// `modal_dismiss` strategy.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn without_an_announcement_modal_no_escape_or_extra_click_is_made() {
+    let (home, mut client) = flow_session("mode=ok");
+    let (outcome, records) =
+        inputs_during(|| nanobanana(&mut client, json!({"prompt": "um farol"})));
+    assert!(!outcome.is_error(), "{:?}", outcome.result);
+    assert_never_opted_in(&records);
+    let send = of_kind(&records, "click")
+        .iter()
+        .find(|click| click["target"] == "Iniciar geração")
+        .and_then(|click| click["at"].as_f64())
+        .expect("a click on Iniciar geração");
+    // The download presses Escape after the send (menus); nothing before it does.
+    assert!(
+        escapes(&records).iter().all(|at| *at > send),
+        "{records:#?}"
+    );
+    let line = call_lines(home.path()).pop().unwrap();
+    assert!(line["strategies"]["modal_dismiss"].is_null(), "{line}");
 }

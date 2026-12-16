@@ -1,14 +1,16 @@
 # Mapa de elementos do Google Flow (NanoBanana)
 
 Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, `asset_item`, `size_item`) e
-`src/flow/download.rs` (`tile_menu`, `toast_dismiss`), `src/flow/selectors/cover.rs` (`tour_skip`) e
+`src/flow/download.rs` (`tile_menu`, `toast_dismiss`), `src/flow/selectors/cover.rs` (`tour_skip`),
+`src/flow/selectors/modal.rs` (`modal_dismiss`) e
 `src/browser/human.rs` (cursor, roda e pausas).
 - **Como os elementos são achados:** as estratégias são tentadas na ordem **css → aria**. A primeira que acha vence, vai
   para `calls.jsonl` (`strategies.<elemento>`) e é logada (`warn` quando não é css).
 - **Teclado:** entra só onde a UI aceita:
   - Enter **uma** vez no composer como fallback do envio (ADR 0007);
   - Escape para fechar menus;
-  - Escape para fechar o tour de boas-vindas quando o "Pular" dele não recebe o clique.
+  - Escape para fechar o tour de boas-vindas quando o "Pular" dele não recebe o clique;
+  - Escape (e só Escape) para fechar um modal de anúncio (`modal_dismiss`).
 - **Mapa:** UI real, projeto logado, mapeada por CDP sem enviar nada em 2026-12-11 (scripts e capturas na tarefa,
   [registro](2026-12-11-nanobanana-flow.md)). Decisão: [ADR 0011](decisions/0011-provedor-nanobanana-google-flow.md).
 
@@ -52,6 +54,22 @@ Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, 
       tentativas por clique; depois disso vale o erro `coberto` de sempre.
     - Se o "Pular" não recebe o clique em 2 s, Escape (`strategies.tour_skip = "key"`). Nada além do "Pular" é
       clicado.
+  - **Modal de anúncio** (visto no Flow real em 2026-12-16, [registro](2026-12-16-nanobanana-modal-do-flow.md)): um
+    cartão escuro centralizado sobre a página escurecida, com o selo "EARLY ACCESS · GOOGLE AI ULTRA", o título "A more
+    powerful Flow", um texto rolável e, no rodapé, "Ver todos os registros de alterações" e "Começar"; sem ícone de
+    fechar. A marcação nunca foi capturada (fica fora do `<main>`).
+    - Achado por role (`modal_script`): um `[role=dialog]`, `[role=alertdialog]`, `[aria-modal="true"]` ou
+      `dialog[open]` visível que contém o elemento do topo no ponto do clique ou no centro da tela. Ficam de fora os
+      que a ponte trata: o painel de configurações (`flow-toggles`), menus (`[role=menu]`), o seletor de mídia
+      (`[role=listbox]`, `[role=option]`, `button.asset-item`, `button.sidebar-upload-btn`), o diálogo de direitos de
+      uso (Concordo / I agree) e o tour (contador, Avançar/Next, Pular/Skip).
+    - Fechado só com Escape (`strategies.modal_dismiss = "keyboard"`), com espera de até 2 s para ele sumir. Nenhum
+      botão do modal é clicado: "Começar" ativaria o Flow redesenhado, decisão do dono, e o link de alterações sai da
+      página.
+    - Proativo no `prepare`, logo depois do tour; com o modal fechado, o tour é procurado de novo. Reativo em
+      `flow_click`, junto do tour (`uncover`, mesma cadência de 10 leituras). No máximo 2 Escapes por chamada
+      (`BrowserSession::modal_escapes`). Um modal que ignora o Escape dá um `warn` com o título (≤ 80 caracteres, sem
+      URL) e o erro `coberto` de sempre.
   - Achados pela árvore ARIA não têm esse teste. A árvore só entra depois de 1,2 s, quando o menu já assentou.
   - O Iniciar geração desabilitado também não recebe o ponteiro, mas o envio tem lógica própria: espera habilitar.
 - **Interação humana** (`src/browser/human.rs`; só o Flow, o GPT segue com `click_at`, D3 do
@@ -108,6 +126,7 @@ Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, 
 | `download_size` | `[role=menuitem]` do overlay que começa com `1K`, `2K` ou `4K` (original: texto "original") | menuitem contém: o tamanho | Escape fecha |
 | `toast_dismiss` | botão visível de `mat-snack-bar-container` (ou `.mat-mdc-snack-bar-container`) com texto Dispensar / Dismiss | button: Dispensar, Dismiss | — |
 | `tour_skip` | `button`/`[role=button]` visível com texto exato Pular / Skip, num contêiner (até 6 níveis acima) que também mostra um contador `^\s*\d+\s*/\s*\d+\s*$` ou tem um botão Avançar / Next | button: Pular, Skip (nome exato; só vale com um contador ou um Avançar/Next visível na página) | Escape, só com o tour detectado e o Pular sem receber o clique |
+| `modal_dismiss` (nunca clicado) | `[role=dialog]`, `[role=alertdialog]`, `[aria-modal="true"]`, `dialog[open]` visível com o elemento do topo no ponto do clique ou no centro da tela, fora os painéis da ponte e o tour | o próprio achado é por role e atributos ARIA (no DOM) | Escape, a única ação; no máximo 2 por chamada |
 
 ## Estrutura real e receitas
 

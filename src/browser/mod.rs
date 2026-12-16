@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use std::{
     path::PathBuf,
     process::Child,
-    sync::{Mutex, PoisonError},
+    sync::{atomic::AtomicU32, Mutex, PoisonError},
     time::Duration,
 };
 use tokio::time::{sleep, Instant};
@@ -77,6 +77,8 @@ pub struct BrowserSession {
     warm: Option<warm::WarmState>,
     /// When the reused tab was loaded, to know if its grid has settled.
     page_loaded: Option<Instant>,
+    /// Escapes this call pressed at Flow announcement modals (`flow/selectors/modal.rs`).
+    pub(crate) modal_escapes: AtomicU32,
 }
 
 impl BrowserSession {
@@ -94,6 +96,7 @@ impl BrowserSession {
             flow_idle: None,
             warm: None,
             page_loaded: None,
+            modal_escapes: AtomicU32::new(0),
         }
     }
 

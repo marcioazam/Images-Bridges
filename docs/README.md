@@ -28,6 +28,7 @@ Não são movidos nem editados retrocativamente: são citados em `src/chatgpt/se
 | [2026-12-15-nanobanana-bloco-na-fila.md](2026-12-15-nanobanana-bloco-na-fila.md) | NanoBanana: bloco "Na fila" conta como pendente e o status sai do bloco, não do prompt (bug `no_image` após 7–8 s) |
 | [2026-12-15-teste-fechamento-ocioso.md](2026-12-15-teste-fechamento-ocioso.md) | Teste instável do fechamento ocioso (`warm::the_browser_closes_after_the_idle_time…`): espera limitada pelo apagar do estado |
 | [2026-12-16-nanobanana-tour-do-flow.md](2026-12-16-nanobanana-tour-do-flow.md) | NanoBanana: o tour de boas-vindas do Flow tomava o ponteiro da página inteira (`element_not_found` "coberto"); agora é pulado (`tour_skip`) |
+| [2026-12-16-nanobanana-modal-do-flow.md](2026-12-16-nanobanana-modal-do-flow.md) | NanoBanana: o modal de anúncio "A more powerful Flow" bloqueava toda chamada (`add_menu` "coberto"); agora é fechado só com Escape (`modal_dismiss`), e os artefatos ganham `overlays.html` |
 
 ## Evidência
 

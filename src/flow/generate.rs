@@ -375,6 +375,10 @@ impl BrowserSession {
     async fn prepare_composer(&self) -> Result<(), FlowError> {
         // An onboarding tour (2026-12-16) takes the pointer from every click: skip it first.
         self.dismiss_tour().await?;
+        // So does an announcement modal (Escape only); the tour may come right after it.
+        if self.dismiss_modal(None).await? {
+            self.dismiss_tour().await?;
+        }
         let agent = Target::Agent.find();
         match self.flow_find(&agent, true).await? {
             Some((strategy, hit)) if hit.pressed.as_deref() == Some("true") => {

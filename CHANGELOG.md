@@ -64,6 +64,12 @@ textos de erro com prefixo estável), os subcomandos e as variáveis `AZAM_IMAGE
   antes do primeiro clique e, se ele aparecer no meio, de dentro da espera do clique (até 2 vezes por clique); Escape
   quando o "Pular" não recebe o clique. Estratégia em `strategies.tour_skip`; erros sem mudança
   ([registro](docs/2026-12-16-nanobanana-tour-do-flow.md)).
+- NanoBanana: um modal de anúncio do Google Flow ("A more powerful Flow", acesso antecipado, 2026-12-16) tomava o
+  ponteiro e toda chamada falhava com `element_not_found` ("elemento `add_menu` coberto…"). O fluxo agora fecha
+  modais (`role=dialog`/`aria-modal`) com Escape, antes do primeiro clique e de dentro da espera do clique (até 2 vezes
+  por chamada), e nunca clica neles ("Começar" ativaria o Flow redesenhado). Estratégia em
+  `strategies.modal_dismiss`; os artefatos de erro ganham `overlays.html` com os diálogos fora do `<main>`; erros sem
+  mudança ([registro](docs/2026-12-16-nanobanana-modal-do-flow.md)).
 
 ### Security
 

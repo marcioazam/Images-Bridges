@@ -1,4 +1,5 @@
-//! Error artifacts (AC6): screenshot, DOM of `main`, element state and console errors saved
+//! Error artifacts (AC6): screenshot, DOM of `main`, body-level dialogs, element state and
+//! console errors saved
 //! under `$STATE/artifacts/<call_id>/` before Chrome closes. They hold the conversation DOM:
 //! dirs 0700, files 0600, only the last `KEEP` directories survive (A3, A6).
 
@@ -23,6 +24,10 @@ pub const KEEP: usize = 50;
 /// Own budget, outside the generation deadline.
 const BUDGET: Duration = Duration::from_secs(5);
 const DOM_MAX_BYTES: usize = 2 * 1024 * 1024;
+const OVERLAYS_MAX_BYTES: usize = 200 * 1024;
+/// Roles and attributes of a modal dialog (the Flow announcement modal,
+/// docs/2026-12-16-nanobanana-modal-do-flow.md).
+pub const DIALOGS: &str = r#"[role=dialog], [role=alertdialog], [aria-modal="true"], dialog[open]"#;
 
 /// ` (call_id <id>, artefatos: <dir>)` or ` (call_id <id>)` appended to a client error.
 pub fn with_call_suffix(message: &str, call_id: &str, artifact: Option<&Path>) -> String {
@@ -112,6 +117,20 @@ return {{
     )
 }
 
+/// Visible dialogs (`DIALOGS`) outside `<main>`, outermost only: the body-level overlays
+/// `dom.html` misses.
+fn overlays_script() -> String {
+    format!(
+        r#"(() => {{
+const sel = {dialogs};
+const main = document.querySelector('main');
+const vis = (el) => {{ const st = getComputedStyle(el); const r = el.getBoundingClientRect(); return st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0; }};
+return [...document.querySelectorAll(sel)].filter((el) => vis(el) && !(main && main.contains(el)) && !el.parentElement?.closest(sel)).map((el) => el.outerHTML).join('\n');
+}})()"#,
+        dialogs = Value::from(DIALOGS)
+    )
+}
+
 fn valid_call_id(call_id: &str) -> bool {
     !call_id.is_empty()
         && call_id
@@ -151,6 +170,14 @@ async fn capture_files(session: &BrowserSession, dir: &Path) {
         ),
         Ok(_) => {}
         Err(error) => warn!(%error, "dom artifact failed"),
+    }
+    match cdp.evaluate(&overlays_script()).await {
+        Ok(Value::String(html)) if !html.is_empty() => save(
+            "overlays.html",
+            truncate_utf8(&html, OVERLAYS_MAX_BYTES).as_bytes().to_vec(),
+        ),
+        Ok(_) => {}
+        Err(error) => warn!(%error, "overlays artifact failed"),
     }
 }
 
@@ -251,6 +278,19 @@ mod tests {
         assert_eq!(truncate_utf8("abc", 10), "abc");
         assert_eq!(truncate_utf8("aéb", 2), "a");
         assert_eq!(truncate_utf8("aéb", 3), "aé");
+    }
+
+    #[test]
+    fn overlays_are_the_visible_dialogs_outside_main() {
+        let script = overlays_script();
+        for part in [
+            r#"const sel = "[role=dialog], [role=alertdialog], [aria-modal=\"true\"], dialog[open]";"#,
+            "!(main && main.contains(el))",
+            "!el.parentElement?.closest(sel)",
+            "el.outerHTML",
+        ] {
+            assert!(script.contains(part), "{part} in {script}");
+        }
     }
 
     #[test]
