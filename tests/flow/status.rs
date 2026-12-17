@@ -203,8 +203,10 @@ fn group<'a>(defaults: &'a Value, dimension: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("group {dimension} in {defaults}"))
 }
 
-/// Stage 2: check_ui opens "Padrões de imagem" (a navigation click), reads its controls, its two menus and its
-/// radio group, maps them to `options`, leaves with Escape and closes the dialog; it never selects anything.
+/// Stage 2: check_ui opens "Padrões de imagem" (a navigation click), reads its controls, its menu and its radio
+/// groups, maps them to `options`, leaves with Escape and closes the dialog; it never selects anything. The fixture
+/// copies the real sub-panel (check_ui, 2026-12-17T03:12Z): a separate "Configurações" dialog whose first heading is
+/// its title, the Modelo radio group, the Proporção menu of 14, x1–x4, 1k/2k and Baixo/Médio/Alto.
 #[test]
 #[ignore = "requer Chrome + Xvfb (DISPLAY)"]
 #[serial]
@@ -218,7 +220,7 @@ fn check_ui_reads_the_image_defaults_sub_panel_without_choosing() {
     let structured = &outcome.result["structuredContent"];
     let agent = &structured["agent"];
     let defaults = &agent["image_defaults"];
-    assert_eq!(defaults["title"], "Padrões de imagem", "{defaults}");
+    assert_eq!(defaults["title"], "Configurações", "{defaults}");
     assert_eq!(defaults["caption"], "🍌 Nano Banana 3, 16:9, 2 saídas");
     assert_eq!(defaults["left"], true, "{defaults}");
     let names: Vec<&str> = defaults["controls"]
@@ -227,11 +229,11 @@ fn check_ui_reads_the_image_defaults_sub_panel_without_choosing() {
         .iter()
         .filter_map(|control| control["name"].as_str())
         .collect();
-    for name in ["Voltar", "Modelo", "Proporção", "1", "4"] {
+    for name in ["Voltar", "Proporção: 16:9", "x1", "x4", "2k", "Médio"] {
         assert!(names.contains(&name), "{name} in {names:?}");
     }
     let model = group(defaults, "model");
-    assert_eq!(model["kind"], "menu");
+    assert_eq!(model["kind"], "radiogroup");
     assert_eq!(model["label"], "Modelo");
     assert_eq!(model["entries"].as_array().unwrap().len(), 4, "{model}");
     assert!(model["entries"]
@@ -239,6 +241,8 @@ fn check_ui_reads_the_image_defaults_sub_panel_without_choosing() {
         .unwrap()
         .contains(&json!({"text": "Nano Banana 3", "checked": true, "disabled": false})));
     let ratio = group(defaults, "aspect_ratio");
+    assert_eq!(ratio["kind"], "menu");
+    assert_eq!(ratio["label"], "Proporção: 16:9");
     assert_eq!(ratio["entries"].as_array().unwrap().len(), 14, "{ratio}");
     assert!(ratio["entries"]
         .as_array()
@@ -248,32 +252,44 @@ fn check_ui_reads_the_image_defaults_sub_panel_without_choosing() {
     assert_eq!(count["kind"], "radiogroup");
     assert_eq!(
         count["entries"][1],
-        json!({"text": "2", "checked": true, "disabled": false})
+        json!({"text": "x2", "checked": true, "disabled": false})
+    );
+    assert_eq!(group(defaults, "resolution")["kind"], "radiogroup");
+    assert_eq!(
+        group(defaults, "reasoning")["entries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
     );
     let options = &structured["options"];
     assert_eq!(options["model"], "Nano Banana 3", "{options}");
     assert_eq!(options["models"].as_array().unwrap().len(), 4);
     assert_eq!(options["aspect_ratio"], "16:9");
     assert_eq!(options["aspect_ratios"].as_array().unwrap().len(), 14);
-    assert_eq!(options["counts"], json!(["1", "2", "3", "4"]));
-    assert!(options["resolutions"].is_null() && options["reasoning_levels"].is_null());
+    assert_eq!(options["counts"], json!(["x1", "x2", "x3", "x4"]));
+    assert_eq!(options["resolutions"], json!(["1k", "2k"]));
+    assert_eq!(
+        options["reasoning_levels"],
+        json!(["Baixo", "Médio", "Alto"])
+    );
     assert_eq!(options["trigger"], "🍌 Nano Banana 3, 16:9, 2 saídas");
     assert_eq!(agent["closed"], true);
     let html = artifact(agent, "image_defaults.html");
     assert!(html.contains("Padrões de imagem") && html.contains("Widescreen"));
-    // The row, then the two menus; never an entry, a radio, a confirm toggle or Mode.
+    // The row, then the one menu; never an entry, a radio, a tab, a confirm toggle or Mode.
     assert!(of_kind(&records, "forbidden").is_empty(), "{records:?}");
     assert!(of_kind(&records, "choice").is_empty(), "{records:?}");
     let clicks: Vec<String> = of_kind(&records, "click")
         .iter()
         .map(|click| click["target"].as_str().unwrap_or_default().to_owned())
         .collect();
-    assert_eq!(clicks.len(), 4, "{clicks:?}");
+    assert_eq!(clicks.len(), 3, "{clicks:?}");
     assert_eq!(clicks[0], "Agent settings, Standard");
     assert!(clicks[1].contains("Padrões de imagem"), "{clicks:?}");
-    assert_eq!(&clicks[2..], ["Modelo", "Proporção"]);
-    // Two menus, the sub-panel, the dialog: one Escape each.
-    assert_eq!(of_kind(&records, "key").len(), 4, "{records:?}");
+    assert_eq!(clicks[2], "Proporção: 16:9");
+    // The menu, the "Configurações" dialog, the agent dialog: one Escape each.
+    assert_eq!(of_kind(&records, "key").len(), 3, "{records:?}");
 }
 
 /// `probe_commands: true` types one `/`, reads the suggestion popup, presses Escape and clears
@@ -317,8 +333,12 @@ fn probe_commands_reads_the_slash_popup_and_leaves_the_editor_empty() {
         targets.contains(&&json!("Apagar comando")),
         "cleared through the clear path: {targets:?}"
     );
-    // The two sub-panel menus, the sub-panel, the dialog and the popup: one Escape each.
-    assert_eq!(of_kind(&records, "key").len(), 5, "{records:?}");
+    // The Proporção menu, the "Configurações" dialog, the agent dialog and the popup: one Escape each.
+    assert_eq!(of_kind(&records, "key").len(), 4, "{records:?}");
+    assert!(
+        agent["image_command"].is_null(),
+        "no /image without probe_image_command"
+    );
     drop(client);
     assert_no_process_with(&flow_profile(&home));
 }

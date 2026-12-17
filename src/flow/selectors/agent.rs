@@ -6,6 +6,7 @@
 
 use super::{Find, Target, COMPOSER_CSS};
 use crate::browser::BrowserSession;
+use crate::flow::agent::{ImageProbe, SlashProbe};
 use crate::telemetry::{
     artifacts,
     error::{ErrorKind, FlowError},
@@ -186,12 +187,13 @@ impl BrowserSession {
 
     /// Read-only probe of the agent composer: the dialog of its settings button (title,
     /// controls, up to `MAX_MENUS` menus, the "Padrões de imagem" sub-panel), then with
-    /// `commands` the `/` popup. `closed` = the dialog went with Escape (else the caller closes
-    /// the browser). The HTML read goes to a per-check artifacts directory under `state_dir`.
-    /// Also returns `options` mapped from the sub-panel (null when it cannot be mapped).
+    /// `probe` the `/` popup (and the chosen `/image`, cleaned up). `closed` = the dialog went with
+    /// Escape (else the caller closes the browser). The HTML read goes to a per-check artifacts
+    /// directory under `state_dir`. Also returns `options` mapped from the sub-panel (null when
+    /// it cannot be mapped).
     pub(in crate::flow) async fn probe_agent(
         &self,
-        commands: bool,
+        probe: SlashProbe,
         state_dir: Option<&Path>,
     ) -> Result<(Value, Value), FlowError> {
         let Some(button) = self.flow_eval::<Option<Button>>(&button_script()).await? else {
@@ -222,19 +224,23 @@ impl BrowserSession {
             None => None,
         };
         let closed = self.close_agent_dialog(before).await?;
-        let popup = match (commands, closed) {
-            (false, _) => None,
-            (true, false) => {
+        let (popup, image) = match (probe, closed) {
+            (SlashProbe::Off, _) => (None, None),
+            (_, false) => {
                 warn!("the agent settings dialog is still open: no `/` probe");
-                None
+                (None, None)
             }
-            (true, true) => self.probe_commands().await?,
+            (_, true) => {
+                self.probe_commands(probe == SlashProbe::ImageCommand)
+                    .await?
+            }
         };
         let artifacts_dir = state_dir.and_then(|dir| {
             let commands_html = popup
                 .as_ref()
                 .and_then(|p| p.as_ref())
                 .map(|p| p.html.as_str());
+            let image_html = image.as_ref().map_or("", |i| i.html.as_str());
             artifacts::save_check(
                 dir,
                 &[
@@ -244,6 +250,7 @@ impl BrowserSession {
                         defaults.as_ref().map_or("", |d| d.html.as_str()),
                     ),
                     ("commands.html", commands_html.unwrap_or_default()),
+                    ("image_command.html", image_html),
                 ],
             )
         });
@@ -258,6 +265,7 @@ impl BrowserSession {
             "image_defaults": defaults.map(|d| d.output),
             "commands": found.map(|p| p.map_or(&[][..], |p| &p.entries)),
             "commands_popup": found.flatten().map(|p| &p.kind),
+            "image_command": image.map(|i| i.output),
             "artifacts_dir": artifacts_dir,
         });
         Ok((agent, options))
@@ -313,18 +321,30 @@ impl BrowserSession {
 
     /// Types one `/` in the agent editor and reads the popup it opens, then Escape and an empty
     /// editor again (the clear path; with attachments, one Backspace so they stay). `None` when
-    /// there is no editor; `Some(None)` when no popup showed. Never Enter, never an entry.
-    async fn probe_commands(&self) -> Result<Option<Option<Popup>>, FlowError> {
+    /// there is no editor; `Some(None)` when no popup showed. Never Enter; an entry only with
+    /// `image`: one click on `/image` from that same popup, read and cleaned up by the probe.
+    async fn probe_commands(
+        &self,
+        image: bool,
+    ) -> Result<(Option<Option<Popup>>, Option<ImageProbe>), FlowError> {
         let composer = Target::Composer.find();
         if self.flow_find(&composer, true).await?.is_none() {
             warn!("no agent editor on the page: no `/` probe");
-            return Ok(None);
+            return Ok((None, None));
         }
         let chips = self.grid_state().await?.chips;
         let before: usize = self.flow_eval(&popup_count_script()).await?;
         self.type_slash().await?;
         let script = popup_script(before);
         let popup: Option<Popup> = self.poll_until(&script, OPEN_WAIT, Option::is_some).await?;
+        let probe = if image {
+            Some(self.probe_image_command().await?)
+        } else {
+            None
+        };
+        if probe.as_ref().is_some_and(|probe| probe.clicked) {
+            return Ok((Some(popup), probe));
+        }
         if popup.is_some() {
             self.press_escape().await?;
             self.poll_until(&script, GONE_WAIT, |popup: &Option<Popup>| popup.is_none())
@@ -335,7 +355,7 @@ impl BrowserSession {
         } else {
             self.erase_slash().await?;
         }
-        Ok(Some(popup))
+        Ok((Some(popup), probe))
     }
 
     /// A click into the agent editor, then one `/` key (it opens the command popup).

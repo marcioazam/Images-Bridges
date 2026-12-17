@@ -3,7 +3,7 @@
 //! the agent composer (`agent`): image defaults → `/image` → prompt → send → no confirmation.
 
 use super::{
-    agent::{AgentReport, Setup, CONFIRM_ASKED},
+    agent::{AgentReport, Setup, SlashProbe, CONFIRM_ASKED},
     options::FlowOptions,
     selectors::{script, Target, COMPOSER_CSS},
     settings::SettingsState,
@@ -229,7 +229,7 @@ impl BrowserSession {
         artifacts: Option<(&str, &Path)>,
     ) -> Result<FlowGenerated, FlowError> {
         let mut sent_agent = None;
-        let work = self.flow_inner(prompt, options, &progress, &mut sent_agent);
+        let work = self.flow_inner(prompt, options, &progress, &mut sent_agent, artifacts);
         let mut result = match timeout_at(deadline, work).await {
             Ok(result) => result,
             Err(_) => Err(FlowError::new(ErrorKind::Timeout, timeout_message(timeout))),
@@ -244,7 +244,9 @@ impl BrowserSession {
         }
         if let (Err(error), Some((call_id, state_dir))) = (&mut result, artifacts) {
             if error.kind.has_page() {
-                error.artifact = artifacts::capture(self, call_id, state_dir).await;
+                error.artifact = artifacts::capture(self, call_id, state_dir)
+                    .await
+                    .or(error.artifact.take());
             }
         }
         let steps = self.steps.clone();
@@ -260,23 +262,23 @@ impl BrowserSession {
     }
 
     /// `nanobanana_status` with `check_ui`: opens (or reuses) the project, checks the login and
-    /// maps the UI read-only (`inspect_flow`; `probe_commands` types one `/` and erases it); like a
-    /// generation, it leaves the browser warm on success and closes it on failure, or when the
-    /// agent dialog did not close with Escape.
+    /// maps the UI read-only (`inspect_flow`; `probe` types one `/` and erases it, or clicks `/image`
+    /// and cleans up); like a generation, it leaves the browser warm on success and closes it on
+    /// failure, or when the agent dialog did not close with Escape or the `/image` probe did not clear.
     pub async fn check_flow_ui(
         &mut self,
-        probe_commands: bool,
+        probe: SlashProbe,
         state_dir: Option<&Path>,
     ) -> Result<Value, FlowError> {
         let result = async {
             self.start_warm().await?;
             self.require_flow_login().await?;
-            self.inspect_flow(probe_commands, state_dir).await
+            self.inspect_flow(probe, state_dir).await
         }
         .await;
-        let left_open = result
-            .as_ref()
-            .is_ok_and(|map| map["agent"]["closed"] == false);
+        let left_open = result.as_ref().is_ok_and(|map| {
+            map["agent"]["closed"] == false || map["agent"]["image_command"]["cleared"] == false
+        });
         if result.is_ok() && !left_open {
             self.release_warm();
         } else {
@@ -291,6 +293,7 @@ impl BrowserSession {
         options: &FlowOptions,
         progress: &impl Fn(&str),
         sent_agent: &mut Option<Setup>,
+        artifacts: Option<(&str, &Path)>,
     ) -> Result<FlowGenerated, FlowError> {
         let steps = self.steps.clone();
         let work_dir = self
@@ -304,7 +307,7 @@ impl BrowserSession {
         steps.run("login_check", self.require_flow_login()).await?;
         steps.run("prepare", self.prepare_composer()).await?;
         let result = self
-            .flow_steps(prompt, options, progress, &work_dir, sent_agent)
+            .flow_steps(prompt, options, progress, &work_dir, artifacts, sent_agent)
             .await;
         let _ = fs::remove_dir_all(&work_dir);
         result
@@ -316,6 +319,7 @@ impl BrowserSession {
         options: &FlowOptions,
         progress: &impl Fn(&str),
         work_dir: &Path,
+        artifacts: Option<(&str, &Path)>,
         sent_agent: &mut Option<Setup>,
     ) -> Result<FlowGenerated, FlowError> {
         let steps = self.steps.clone();
@@ -348,11 +352,10 @@ impl BrowserSession {
         let baseline = steps.run("baseline", self.settled_baseline()).await?;
         progress("enviando o prompt…");
         if let Some(setup) = setup {
-            steps.run("command", self.choose_image_command()).await?;
-            let references = options.references.len();
-            steps
-                .run("type", self.type_agent_prompt(prompt, references))
-                .await?;
+            let command = self.choose_image_command(artifacts);
+            steps.run("command", command).await?;
+            let typed = self.type_agent_prompt(prompt, options.references.len(), artifacts);
+            steps.run("type", typed).await?;
             *sent_agent = Some(setup);
         } else {
             steps.run("type", self.type_flow_prompt(prompt)).await?;

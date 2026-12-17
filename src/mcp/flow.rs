@@ -8,7 +8,7 @@ use crate::{
     browser::{lock_profile, warm_browser_status, BrowserSession, WarmBrowser},
     chatgpt::allowed_roots,
     config,
-    flow::{self, FlowGenerated, RawFlowOptions},
+    flow::{self, FlowGenerated, RawFlowOptions, SlashProbe},
     status::{self, StatusOutput},
     telemetry::{
         calls::new_call_id,
@@ -144,6 +144,10 @@ pub struct NanoBananaStatusArgs {
         description = "Só com check_ui: true. No compositor do agente, digita um `/` no editor, lê os comandos sugeridos (agent.commands), aperta Escape e apaga o `/`; nunca Enter, nunca escolhe um comando, nunca envia. Padrão false."
     )]
     pub probe_commands: Option<bool>,
+    #[schemars(
+        description = "Só com check_ui: true e probe_commands: true. Depois da leitura do `/`, clica uma vez no comando /image do mesmo popup, lê o compositor em ~0,3 s, 1,5 s e 4 s (agent.image_command: clicked, states, took, cleared; image_command.html) e limpa com Escape e o apagar de sempre (o chip que sobrar sai pelo próprio botão de remover ou um Backspace); nunca Enter, nunca outro texto além do `/`, nunca outro comando, nunca envia. Padrão false."
+    )]
+    pub probe_image_command: Option<bool>,
 }
 
 /// `bridge_status` fields for the Flow profile, plus the project and the live options.
@@ -160,7 +164,8 @@ pub struct NanoBananaStatus {
     pub options: Option<Value>,
     /// The agent composer (Flow redesign, 2026-12-16), read only: mode label, the agent settings
     /// dialog (title, headings, controls, menus, closed), `image_defaults` (its "Padrões de imagem"
-    /// sub-panel: title, caption, controls, groups, left), the `/` commands with `probe_commands`
+    /// sub-panel: title, caption, controls, groups, left), the `/` commands with `probe_commands`,
+    /// `image_command` with `probe_image_command` (`{clicked, states, took, cleared}`, else null)
     /// and `artifacts_dir`; null unless `check_ui` ran and the agent composer is on the page.
     pub agent: Option<Value>,
     /// The browser kept open between calls (ADR 0012), read without the profile lock.
@@ -269,14 +274,14 @@ impl Bridge {
     }
 
     /// Project page mapped read-only: one lock try (busy → error), no selection; typing only the
-    /// `/` of `probe_commands`, erased after.
-    async fn check_flow_ui(&self, url: &str, probe_commands: bool) -> Result<Value, FlowError> {
+    /// `/` of `probe_commands`, erased after (`probe_image_command`: `/image` clicked, cleaned up).
+    async fn check_flow_ui(&self, url: &str, probe: SlashProbe) -> Result<Value, FlowError> {
         let paths = self.paths.flow();
         let _lock = lock_profile(&paths, Instant::now()).await?;
         let mut session = BrowserSession::new(&self.config, &paths)
             .with_url(url)
             .with_flow_idle(self.config.flow_idle);
-        let check = session.check_flow_ui(probe_commands, self.state_dir.as_deref());
+        let check = session.check_flow_ui(probe, self.state_dir.as_deref());
         tokio::time::timeout(UI_CHECK_TIMEOUT, check)
             .await
             .unwrap_or_else(|_| {
@@ -334,7 +339,7 @@ impl Bridge {
     }
 
     #[tool(
-        description = "Estado do NanoBanana, só leitura: projeto configurado, Xvfb, perfil do Flow, lock, login conhecido, última chamada e contagem de 24 h. check_ui: true abre o projeto no Xvfb e devolve a estratégia de cada elemento e as opções ao vivo (modelos, proporções, resolução, raciocínio, quantidade, créditos) e, no compositor do agente do Flow, o diálogo de configurações do agente e o sub-painel \"Padrões de imagem\" (agent, agent.image_defaults; options sai dele), sem escolher nada, sem digitar e sem gerar. probe_commands: true (só com check_ui) digita apenas um `/` para ler os comandos sugeridos e o apaga. Use antes de diagnosticar falhas.",
+        description = "Estado do NanoBanana, só leitura: projeto configurado, Xvfb, perfil do Flow, lock, login conhecido, última chamada e contagem de 24 h. check_ui: true abre o projeto no Xvfb e devolve a estratégia de cada elemento e as opções ao vivo (modelos, proporções, resolução, raciocínio, quantidade, créditos) e, no compositor do agente do Flow, o diálogo de configurações do agente e o sub-painel \"Padrões de imagem\" (agent, agent.image_defaults; options sai dele), sem escolher nada, sem digitar e sem gerar. probe_commands: true (só com check_ui) digita apenas um `/` para ler os comandos sugeridos e o apaga; probe_image_command: true (só com os dois) clica no /image desse popup, lê como o compositor o mostra (agent.image_command) e limpa, sem enviar. Use antes de diagnosticar falhas.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<NanoBananaStatus>()
     )]
@@ -351,6 +356,13 @@ impl Bridge {
                 "nanobanana_status probe_commands (validation): probe_commands só vale com check_ui: true",
             );
         }
+        let probe_image_command = args.probe_image_command.unwrap_or(false);
+        if probe_image_command && !(check_ui && probe_commands) {
+            return tool_error(
+                "nanobanana_status probe_image_command (validation): probe_image_command só vale com check_ui: true e probe_commands: true",
+            );
+        }
+        let probe = SlashProbe::of(probe_commands, probe_image_command);
         let base = status::snapshot(
             &self.config,
             &self.paths.flow(),
@@ -375,10 +387,7 @@ impl Bridge {
                     flow::NOT_CONFIGURED
                 ));
             };
-            match self
-                .cancellable(&ctx, self.check_flow_ui(url, probe_commands))
-                .await
-            {
+            match self.cancellable(&ctx, self.check_flow_ui(url, probe)).await {
                 Ok(map) => {
                     output.base.ui = map["elements"].as_object().map(|elements| {
                         elements

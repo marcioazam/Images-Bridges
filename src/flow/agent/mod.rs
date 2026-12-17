@@ -1,16 +1,21 @@
 //! Generation in the agent composer of the redesigned Flow (docs/2026-12-17-nanobanana-flow-agente-imagem.md):
 //! agent mode is the agent settings button on screen with the legacy settings trigger missing or hidden. The
 //! image defaults are set in "Padrões de imagem" (`panel`, `defaults`) and checked on the row's caption, the
-//! prompt goes literally behind the direct `/image` command (`command`), and after the send a confirmation the
-//! agent asks for is never given (`conversation`). "Confirmar antes de gerar" and "Mode" are only read.
+//! prompt goes literally behind the direct `/image` command (`command`, shown where `composer` detects it), and after
+//! the send a confirmation the agent asks for is never given (`conversation`). "Confirmar antes de gerar" and "Mode"
+//! are only read. `probe` is the opt-in `check_ui` read of the chosen `/image`.
 
 mod command;
+mod composer;
 mod conversation;
 mod defaults;
 mod panel;
+mod probe;
 
 pub use conversation::AgentReport;
 pub(in crate::flow) use conversation::CONFIRM_ASKED;
+pub(in crate::flow) use probe::ImageProbe;
+pub use probe::SlashProbe;
 
 use super::{
     options::FlowOptions,
