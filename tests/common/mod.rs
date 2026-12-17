@@ -56,19 +56,38 @@ fn percent_decode(text: &str) -> String {
 
 /// PNG signature + IHDR of `side`×`side` (what the bridge sniffs and measures).
 pub fn png_bytes(side: u32) -> Vec<u8> {
+    png_sized(side, side)
+}
+
+/// PNG signature + IHDR of `width`×`height`.
+pub fn png_sized(width: u32, height: u32) -> Vec<u8> {
     let mut bytes = PNG_MAGIC.to_vec();
     bytes.extend_from_slice(&13u32.to_be_bytes());
     bytes.extend_from_slice(b"IHDR");
-    bytes.extend_from_slice(&side.to_be_bytes());
-    bytes.extend_from_slice(&side.to_be_bytes());
+    bytes.extend_from_slice(&width.to_be_bytes());
+    bytes.extend_from_slice(&height.to_be_bytes());
     bytes.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
     bytes
 }
 
-/// Fake Flow images: shown tiles are 512 px; `/flow-dl/<id>-<1K|2K|4K>.png` is the download.
+/// `width` = `side` and the height from the `-r<w>x<h>` ratio a generated media id carries (square without one).
+fn flow_png(path: &str, side: u32) -> Vec<u8> {
+    let ratio = path.split('-').find_map(|part| {
+        let (w, h) = part.strip_prefix('r')?.split_once('x')?;
+        let h = h.split('.').next()?;
+        Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
+    });
+    match ratio {
+        Some((w, h)) if w > 0 => png_sized(side, (side * h + w / 2) / w),
+        _ => png_bytes(side),
+    }
+}
+
+/// Fake Flow images: shown tiles are 512 px wide; `/flow-dl/<id>-<1K|2K|4K>.png` is the download; a generated id
+/// (`<uuid>-r<w>x<h>`) gives its ratio.
 fn flow_image(path: &str) -> Option<(Vec<u8>, bool)> {
     if path.starts_with("/flow-img/") {
-        return Some((png_bytes(512), false));
+        return Some((flow_png(path, 512), false));
     }
     let name = path.strip_prefix("/flow-dl/")?;
     let side = match name.rsplit('-').next()? {
@@ -76,7 +95,7 @@ fn flow_image(path: &str) -> Option<(Vec<u8>, bool)> {
         "4K.png" => 4096,
         _ => 1024,
     };
-    Some((png_bytes(side), true))
+    Some((flow_png(name, side), true))
 }
 
 fn respond(stream: &mut impl Write, content_type: &str, extra: &str, body: &[u8]) {

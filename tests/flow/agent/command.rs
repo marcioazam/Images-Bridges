@@ -1,7 +1,7 @@
-//! Stage 2b (docs/2026-12-17-nanobanana-flow-agente-imagem.md): how the chosen `/image` shows is unknown, so the
-//! fixture offers each invented form (`cmd=lead|pill|none|open`). One detection serves the generation (a pill is
-//! accepted; nothing or an open list fails before the send with the prompt box saved before the cleanup) and the
-//! opt-in `probe_image_command` of `check_ui` (it reads, cleans up and never sends).
+//! Stage 2b (docs/2026-12-17-nanobanana-flow-agente-imagem.md): one detection of the chosen `/image` serves the
+//! generation (the real chip outside the editor, `cmd=chip`, is accepted; nothing or an open list fails before the
+//! send with the prompt box saved before the cleanup) and the opt-in `probe_image_command` of `check_ui` (it reads,
+//! cleans up and never sends). `cmd=lead|none|open` are invented forms kept as negative cases.
 
 use crate::common::*;
 use crate::{
@@ -15,14 +15,15 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 #[test]
 #[ignore = "requer Chrome + Xvfb (DISPLAY)"]
 #[serial]
-fn a_pill_outside_the_editor_counts_as_the_chosen_command() {
-    let (home, mut client) = flow_session("mode=ok&agent=1&cmd=pill");
+fn the_real_chip_outside_the_editor_counts_as_the_chosen_command() {
+    // Stage 2c: the invented pill gave way to the real chip (probe_image_command, 2026-12-17T04:47Z).
+    let (home, mut client) = flow_session("mode=ok&agent=1&cmd=chip");
     let ((outcome, sent), records) = inputs_during(|| {
         sends_during(|| nanobanana(&mut client, json!({"prompt": "um gato no telhado"})))
     });
     assert!(!outcome.is_error(), "{}", outcome.text());
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(sent[0]["command"], "/image", "the pill went with the send");
+    assert_eq!(sent[0]["command"], "/image", "the chip went with the send");
     assert_eq!(sent[0]["prompt"], "um gato no telhado");
     assert_eq!(
         outcome.result["structuredContent"]["agent"]["command"],
@@ -81,7 +82,7 @@ fn a_command_that_does_not_show_fails_before_send_with_the_box_saved() {
 fn probe_image_command_reads_each_form_and_always_cleans_up() {
     for (cmd, took) in [
         ("lead", true),
-        ("pill", true),
+        ("chip", true),
         ("none", false),
         ("open", false),
     ] {
@@ -108,14 +109,28 @@ fn probe_image_command_reads_each_form_and_always_cleans_up() {
         let last = &states[2];
         assert_eq!(last["open"], cmd == "open", "{cmd}: {last}");
         assert!(last["send_disabled"].is_boolean(), "{last}");
-        assert!(last["placeholder"]
-            .as_str()
-            .unwrap()
-            .starts_with("Descreva seu objetivo"));
+        let placeholder = if cmd == "chip" {
+            "Descreva a imagem"
+        } else {
+            "Descreva seu objetivo"
+        };
+        assert!(
+            last["placeholder"]
+                .as_str()
+                .unwrap()
+                .starts_with(placeholder),
+            "{cmd}: {last}"
+        );
+        // The direct settings are read only beside the real chip (stage 2c); `lead` took without a trigger.
         match cmd {
-            "pill" => {
+            "chip" => assert_eq!(probe["settings"]["opened"], true, "{probe}"),
+            "lead" => assert_eq!(probe["settings"]["opened"], false, "{probe}"),
+            _ => assert!(probe["settings"].is_null(), "{cmd}: {probe}"),
+        }
+        match cmd {
+            "chip" => {
                 assert_eq!(last["new_item"], true, "{last}");
-                assert_eq!(last["leading"], "imageImagemclose", "{last}");
+                assert_eq!(last["leading"], "", "the hidden mirror stays empty: {last}");
                 let clicks: Vec<&Value> = of_kind(&records, "click")
                     .into_iter()
                     .map(|click| &click["target"])
@@ -124,7 +139,7 @@ fn probe_image_command_reads_each_form_and_always_cleans_up() {
                     clicks
                         .iter()
                         .any(|target| target.as_str().unwrap_or_default().contains("Remover")),
-                    "the pill went through its own remove control: {clicks:?}"
+                    "the chip went through its own remove control: {clicks:?}"
                 );
             }
             "lead" => assert_eq!(last["chip"], true, "{last}"),

@@ -217,6 +217,7 @@ pub struct CallGuard {
     prompt: (String, usize, String),
     started: Instant,
     steps: StepRecorder,
+    warnings: Vec<String>,
     done: bool,
 }
 
@@ -230,6 +231,7 @@ impl CallGuard {
             prompt: prompt_digest(prompt),
             started: Instant::now(),
             steps: StepRecorder::default(),
+            warnings: Vec::new(),
             done: false,
         }
     }
@@ -247,6 +249,11 @@ impl CallGuard {
 
     pub fn steps(&self) -> StepRecorder {
         self.steps.clone()
+    }
+
+    /// The `warnings` of the `calls.jsonl` line (set before `finish`).
+    pub fn warn(&mut self, warnings: &[String]) {
+        self.warnings = warnings.to_vec();
     }
 
     /// `error` is `None` on success.
@@ -279,6 +286,7 @@ impl CallGuard {
             prompt_len: len,
             prompt_head: head,
             images: u32::try_from(images).unwrap_or(u32::MAX),
+            warnings: std::mem::take(&mut self.warnings),
         };
         if let Err(error) = private_dir(dir)
             .map_err(|e| e.to_string())

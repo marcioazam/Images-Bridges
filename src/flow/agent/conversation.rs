@@ -5,7 +5,6 @@
 
 use super::Setup;
 use crate::browser::BrowserSession;
-use crate::flow::options::Reasoning;
 use crate::telemetry::artifacts;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -47,11 +46,9 @@ struct Conversation {
     messages: Vec<Value>,
 }
 
-/// The agent side of a generate result: what the defaults set (null = not offered) and the `agent` output.
+/// The agent side of a generate result: the `agent` output and the transcript it points at.
 #[derive(Debug)]
 pub struct AgentReport {
-    pub resolution: Option<&'static str>,
-    pub reasoning: Option<Reasoning>,
     pub transcript: Option<PathBuf>,
     pub output: Value,
 }
@@ -99,11 +96,10 @@ impl BrowserSession {
         let transcript = artifacts.and_then(|(call_id, state_dir)| {
             artifacts::save_call_text(state_dir, call_id, TRANSCRIPT, &conversation.text)
         });
+        // `confirm` is null since stage 2c: a generation no longer opens the agent dialog where it is read.
         AgentReport {
-            resolution: setup.applied.resolution,
-            reasoning: setup.applied.reasoning,
             output: json!({
-                "mode": setup.mode, "confirm": setup.confirm, "command": super::command::COMMAND,
+                "mode": setup.mode, "confirm": null, "command": super::command::COMMAND,
                 "transcript": transcript.as_ref().map(|path| path.display().to_string()),
                 "messages": conversation.messages,
             }),
@@ -135,8 +131,6 @@ mod tests {
     #[test]
     fn the_report_points_at_the_transcript_dir() {
         let report = |transcript: Option<&str>| AgentReport {
-            resolution: None,
-            reasoning: None,
             transcript: transcript.map(PathBuf::from),
             output: Value::Null,
         };

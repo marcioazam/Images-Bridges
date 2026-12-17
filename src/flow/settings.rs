@@ -95,7 +95,7 @@ impl BrowserSession {
         }
     }
 
-    async fn open_settings(&self) -> Result<(), FlowError> {
+    pub(super) async fn open_settings(&self) -> Result<(), FlowError> {
         if self.settings_state().await?.open {
             return Ok(());
         }
@@ -176,19 +176,31 @@ impl BrowserSession {
     }
 
     /// Mode Imagem, model, ratio, resolution, reasoning and count, in the order the popover
-    /// needs (the model decides which groups exist). Always closes the popover.
+    /// needs (the model decides which groups exist). Always closes the popover. `direct`: the popover of
+    /// the `/image` chip, whose Modo radio is skipped when absent (the chip already fixes image mode).
     pub(super) async fn apply_settings(
         &self,
         options: &FlowOptions,
+        direct: bool,
     ) -> Result<SettingsState, FlowError> {
-        let applied = self.apply_inner(options).await;
+        let applied = self.apply_inner(options, direct).await;
         self.close_settings().await;
         applied
     }
 
-    async fn apply_inner(&self, options: &FlowOptions) -> Result<SettingsState, FlowError> {
-        self.ensure_radio(&radio("mode_image", &IMAGE_MODE), &IMAGE_MODE)
-            .await?;
+    async fn apply_inner(
+        &self,
+        options: &FlowOptions,
+        direct: bool,
+    ) -> Result<SettingsState, FlowError> {
+        let no_mode = direct && {
+            self.open_settings().await?;
+            self.settings_state().await?.toggle(&IMAGE_MODE).is_none()
+        };
+        if !no_mode {
+            self.ensure_radio(&radio("mode_image", &IMAGE_MODE), &IMAGE_MODE)
+                .await?;
+        }
         self.ensure_model(options.model.label()).await?;
         self.ensure_aspect(options.aspect_ratio).await?;
         if let Some(resolution) = options.resolution {
@@ -230,6 +242,19 @@ impl BrowserSession {
         Ok(entries)
     }
 
+    /// With the popover open: the model and ratio menus' entries (opened, read, Escape), its groups,
+    /// credits and trigger. Selects nothing; leaves the popover open.
+    pub(super) async fn read_settings(&self) -> Result<Value, FlowError> {
+        let models = self.menu_entries(Target::ModelPicker).await?;
+        let ratios = self.menu_entries(Target::AspectPicker).await?;
+        let state = self.settings_state().await?;
+        Ok(json!({
+            "model": state.model, "models": models,
+            "aspect_ratio": state.aspect, "aspect_ratios": ratios,
+            "groups": state.groups, "credits": state.credits, "trigger": state.trigger,
+        }))
+    }
+
     /// Read-only map: strategy per element and the live options. Opens the popover and its
     /// two menus to read them; with the agent composer, `agent` is its probe (`probe_agent`) and,
     /// without the trigger, `options` come from its "Padrões de imagem" (null when unmappable).
@@ -269,14 +294,7 @@ impl BrowserSession {
             self.open_settings().await?;
             note(Target::ModelPicker).await?;
             note(Target::AspectPicker).await?;
-            let models = self.menu_entries(Target::ModelPicker).await?;
-            let ratios = self.menu_entries(Target::AspectPicker).await?;
-            let state = self.settings_state().await?;
-            Ok::<_, FlowError>(json!({
-                "model": state.model, "models": models,
-                "aspect_ratio": state.aspect, "aspect_ratios": ratios,
-                "groups": state.groups, "credits": state.credits, "trigger": state.trigger,
-            }))
+            self.read_settings().await
         };
         let options = read.await;
         self.close_settings().await;

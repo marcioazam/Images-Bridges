@@ -320,3 +320,132 @@ gerar", "Mode" e qualquer confirmação do agente seguem intocados.
 2. O chip/pill tem botão próprio de remover reconhecível (remover/apagar/fechar/close); senão vale o Backspace no
    editor vazio, que pode não removê-lo: aí `cleared: false` e o navegador fecha.
 3. Escape fecha a lista sem desfazer o comando; o apagar de sempre não apaga anexos.
+
+## Etapa 2c: o `/image` tem as próprias configurações (2026-12-17)
+
+### Evidência (em palavras; sem URL, ID de projeto ou conta)
+
+- **Sonda real** (`probe_image_command`, 2026-12-17T04:47Z, nada enviado; `image_command.html` sem URL, lido): depois
+  do clique no `/image` o listbox fecha e `div.bottom-controls` passa a ter, depois do `flow-add-menu`,
+  `flow-direct-command-chip > div.direct-command-chip` com `mat-icon.direct-command-chip-icon` "image",
+  `span.direct-command-chip-label` "Imagem" e `button[aria-label="Remover comando"]` (ícone `close`), fora do
+  ProseMirror. O placeholder e o aria-label do editor viram "Descreva a imagem". Em `div.submit-controls` aparece,
+  visível, o gatilho antigo `button.settings-trigger-button[aria-label="Gatilho de configurações"]`, cujo
+  `span.mdc-button__label` (`span.direct-settings-summary`) lê "🍌 Nano Banana 3 crop_landscape x1"; antes do clique
+  ele estava escondido e `ui.settings` saía `missing`. "Iniciar geração" fica desabilitado com o editor vazio. A
+  detecção da 2b deu `took: true` por `new_item` em 0,3, 1,5 e 4 s, e `cleared: true`. No mesmo momento a legenda de
+  "Padrões de imagem" lia "🍌 Nano Banana 3, 3:4, 2 saídas". O `flow-agent-settings-popover` não aparece nessa
+  leitura da caixa.
+- **Primeira geração pelo `/image`** (2026-12-17T04:47:38–04:49:21Z, `ok`, 103 s): `settings` 4,5 s ("Padrões de
+  imagem" em Nano Banana 3, 3:4, x2, 2k, Alto; legenda conferida), `command` 1,2 s, `type` 0,7 s, `send` 1,2 s, `wait`
+  78,8 s. WARN "Flow returned fewer images than asked" `{"got":1,"want":2}`; a única imagem tem 1493×640 (21:9, ~1k)
+  em vez de 3:4 2k: bate com o gatilho direto (paisagem, x1), não com "Padrões de imagem". Sem pasta de artefatos e
+  sem `agent_transcript.txt`: `save_call_text` pula texto vazio e o comando direto não deixou conversa (por desenho,
+  sem mudança).
+
+### Decisão (lead, 2026-12-17; o dono delegou: "Continuar e decida voce oque e melhor")
+
+Hipótese: o `/image` tira modelo, proporção, quantidade, resolução e raciocínio do próprio gatilho (o popover antigo
+reexibido ao lado do chip) e ignora "Padrões de imagem". No modo agente a geração ajusta as opções por esse gatilho,
+depois que o chip pegou e antes de digitar, e confere antes do envio. A geração para de escrever "Padrões de imagem":
+não vale para o `/image`, custa 4–10 s por chamada, pode barrar uma chamada por uma opção que o popover direto oferece
+e grava preferência de conta sem efeito. O `check_ui` segue lendo o painel. "Confirmar antes de gerar", "Mode" e as
+confirmações do agente seguem intocados. Nada envia sem todas as conferências passarem.
+
+### Implementação
+
+- **Ordem no modo agente** (`src/flow/generate.rs` `flow_steps` → `src/flow/agent/mod.rs` `direct_settings`):
+  anexos → `agent_mode()` (decidido antes do clique; depois o gatilho fica visível) → modo lido do rótulo do botão,
+  sem clique → `command` (`/image`, mesma detecção; devolve o retrato da caixa de antes do clique) → `settings`: espera
+  o gatilho ao lado do chip (até 4 s), `apply_settings(options, true)` (o caminho antigo e suas conferências de
+  modelo, proporção, resolução, raciocínio e quantidade) e de novo `took` com o mesmo retrato (o chip continua) →
+  `baseline` → `type` → `send` → `wait` → `download`. O caminho antigo (gatilho visível, sem agente) chama
+  `apply_settings(options, false)` e não muda.
+- **Rádio Imagem/Vídeo** (`src/flow/settings.rs`): com `direct`, o popover é aberto e o Modo só é garantido se
+  existir; se faltar é pulado (o chip conferido já fixa o modo imagem). Os demais grupos ausentes ou recusados falham
+  antes do envio com os kinds e prefixos de sempre.
+- **Gatilho que não aparece:** `element_not_found`,
+  ``elemento `settings` não encontrado no Flow (o gatilho de configurações não apareceu ao lado do /image; estado: …); nada foi enviado``,
+  com `composer.html` (a evidência da 2b, lida antes de qualquer limpeza). Chip que some depois das configurações:
+  ``elemento `image_command` não encontrado no Flow (o comando /image saiu do compositor ao ajustar as configurações; estado: …); nada foi enviado``.
+- **Sonda** (`src/flow/agent/probe.rs`): com o chip pegou e antes da limpeza, lê a legenda do gatilho, abre o
+  popover (um clique de navegação), lê com a leitura antiga do `check_ui` (`read_settings`: entradas dos menus de
+  modelo e proporção, grupos e entradas), nada escolhido, salva `direct_settings.html` (o `.cdk-overlay-pane` do
+  popover, URLs removidas, 0600, no orçamento comum do `save_check`) e fecha pelo caminho antigo, conferindo.
+  `agent.image_command.settings` = `{caption, opened, options, closed}` (sem gatilho: `caption: null, opened: false,
+  options: null, closed: true`; sem `took`: `null`). `agent.image_command.trigger_hidden_after` diz se o gatilho sumiu
+  depois que o chip saiu (relato, não falha). `closed: false` fecha o navegador quente, como `cleared: false`.
+- **Resultado honesto** (`FlowOptions::delivery_warnings`, `src/flow/options.rs`): depois do download compara a
+  quantidade e a proporção em pixels de cada imagem (medida pelo `dimensions` que o repo já tem: IHDR do PNG, SOFn do
+  JPEG, VP8X/VP8/VP8L do WebP; imagem sem medida é pulada) com o pedido (±3%). Diferença: `warnings` (pt-BR) no
+  resultado e na linha do `calls.jsonl`, e WARN no log (substitui o "Flow returned fewer images than asked"). As
+  imagens nunca são descartadas (ADR 0007). Vale nos dois compositores.
+- **Removido** (sem uso depois da mudança): `apply_image_defaults`, `set_image_defaults`, `choose_entry`, os finders
+  de entrada/rádio/menu do sub-painel, `Applied`, os erros `lacking`/`missing_entry`/`not_accepted`/`caption_mismatch`
+  e as paradas do diálogo, `defaults::{wanted, explicit, matches, caption_holds}`, `Dim::{ORDER, name, item, word}`,
+  `Panel::confirm`, `FlowOptions::{resolution_explicit, reasoning_explicit}` e `AgentReport::{resolution,
+  reasoning}`. O `check_ui` segue com `probe_image_defaults`, `options_of` e a classificação.
+- **Fixture:** `cmd=chip` (padrão, REAL 2026-12-17T04:47Z) substitui o `cmd=pill` inventado; `lead`, `none` e `open`
+  ficam como casos negativos inventados. Com o chip, `div.submit-controls` mostra o gatilho com a legenda
+  "🍌 Nano Banana 3 crop_landscape x1" (o popover direto começa em 21:9, x1, 1k, como a primeira leitura) e abre o
+  popover antigo do fixture, marcado como HIPÓTESE até a sonda confirmar. "Padrões de imagem" virou estado próprio
+  (`defaults`), sem efeito no envio. As imagens falsas seguem as configurações do envio (quantidade e proporção: o id
+  leva `-r<w>x<h>` e o servidor de teste mede por ele). Flags: `direct_trigger=hidden`, `direct_mode=none`,
+  `deliver=wrong` (1 imagem 21:9).
+
+### D14. Contrato alterado (antigo → novo, pela evidência acima)
+
+| Antes (etapas 2/2b) | Agora (2c) |
+| --- | --- |
+| Geração abre o diálogo do agente e escreve "Padrões de imagem" antes do `/image` | Escolhe o `/image` e ajusta o gatilho que o chip mostra; nenhum clique no botão do agente |
+| `agent.mode` lido no diálogo aberto; `agent.confirm` "Sempre"/"Nunca" | `agent.mode` do rótulo do botão, sem clique; `agent.confirm` `null` |
+| `resolution`/`reasoning` do resultado = o que o painel aplicou (`null` se faltava) | = o pedido, como no compositor antigo |
+| Explícito que o painel não tem falha; padrão pulado | Os erros do popover antigo (`not_applied`, finders) |
+| Sem conferência do que veio | `warnings` quando quantidade ou proporção diferem (±3%) |
+| `agent.image_command` = `{clicked, states, took, cleared}` | mais `settings` e `trigger_hidden_after` |
+
+Testes alterados, com o motivo:
+
+- `agent_mode_generates_…`: `agent.confirm` "Sempre" → `null` (a geração não abre mais o diálogo).
+- `an_explicit_resolution_is_set_in_the_real_image_defaults` → `an_explicit_resolution_is_set_in_the_direct_settings`:
+  pede 2k (o popover direto do fixture começa em 1k, como a imagem real ~1k), então o 2k precisa ser clicado nele.
+- `a_pill_outside_the_editor_counts_as_the_chosen_command` → `the_real_chip_outside_the_editor_counts_as_the_chosen_command`
+  (`cmd=chip`); na sonda por forma, `pill` → `chip`, placeholder "Descreva a imagem" no chip, `leading` vazio (o espelho
+  oculto segue vazio no real) e `settings` lido só com o chip (`lead` pegou sem gatilho: `opened: false`).
+- Unitários: `mcp::flow` `agent_mode_reports_what_the_image_defaults_set` → `agent_mode_reports_the_direct_settings_and_the_warnings`
+  (`resolution`/`reasoning` = pedido; `warnings` no schema); os de `panel`/`defaults`/`agent::mod` que cobriam o código
+  removido saíram; ficaram os de leitura.
+- Novos (`tests/flow/agent/direct.rs`): chip com 3:4, x2, 2k, high ajusta o popover direto antes de digitar, nunca
+  abre o diálogo e devolve 2 imagens 3:4 sem `warnings`; gatilho escondido falha antes do envio com a evidência;
+  popover sem o Modo gera; entrega diferente dá `warnings` no resultado e no `calls.jsonl`; a sonda devolve
+  `settings` sem escolher nada e com o popover fechado. Unitário novo: `options::deliveries_off_the_count_or_the_ratio_warn`.
+
+### TDD
+
+- **Vermelho** (código da `main` `15fdf47` com o fixture e os testes novos):
+  `--test flow -- --ignored --skip live_ agent::`: 5 ok, 8 falhas. Ex.: o teste do chip recebeu
+  `(Nano Banana 3, 21:9, x1)` em vez de `(Nano Banana 3, 3:4, x2)`; o de entrega diferente teve `warnings` `null`;
+  o de gatilho escondido gerou (sem erro); a sonda teve `settings` `null`; o de resolução explícita enviou `1k`.
+- **Verde:** `--test flow -- --ignored --skip live_ --test-threads=1`: 62 ok (depois de alinhar o aninhamento do chip
+  do fixture ao `image_command.html` real, `agent::` e `status::` de novo: 19 ok); `cargo test --locked` (unit 233 e as
+  suítes sem Chrome) ok; `cargo fmt --check` e os três `cargo clippy --all-targets … -D warnings` (padrão, todas as
+  features, sem default) limpos. Cobertura (`cargo llvm-cov` com `--include-ignored --skip live_`, em duas rodadas
+  por causa do limite de tempo da sessão: `--test flow` e o resto): todo arquivo de `src/` ≥ 80%; tocados:
+  `agent/command.rs` 86,67%, `agent/conversation.rs` 93,94%, `agent/defaults.rs` 100%, `agent/mod.rs` 94,12%,
+  `agent/panel.rs` 85,25%, `agent/probe.rs` 91,24%, `flow/generate.rs` 90,88%, `flow/options.rs` 99,43%,
+  `flow/settings.rs` 95,70%, `flow/selectors/agent.rs` 88,85%, `mcp/flow.rs` 97,92%, `telemetry/calls.rs` 98,15%,
+  `telemetry/trace.rs` 97,05%. Na rodada com cobertura, `generate::settings_are_applied_and_every_image_is_downloaded`
+  falhou uma vez em `flow-work` com 1 sobra (caminho antigo, fora desta mudança) e passou 2 de 2 isolado: intermitente,
+  registrado como risco.
+
+### Riscos (o que a próxima sonda real testa, nesta ordem)
+
+1. O gatilho ao lado do chip abre o popover antigo (`flow-toggles`, seletor de modelo, `aspect-ratio-menu-trigger`)
+   num `.cdk-overlay-pane`: `settings.opened` e `options` com modelos, 14 proporções e os grupos.
+2. O popover é o mesmo que o `/image` usa: a próxima geração real com 3:4 x2 volta 2 imagens 3:4 e sem `warnings`.
+3. O popover direto tem ou não o rádio Imagem/Vídeo (sem ele a geração segue; com ele, Imagem fica garantido).
+4. O gatilho fecha pelo próprio clique, como o antigo (`settings.closed: true`); se não, o navegador fecha.
+5. O chip continua depois das configurações (`took` de novo) e o gatilho some quando o chip sai
+   (`trigger_hidden_after`).
+6. O rótulo `.agent-settings-label` está na tela antes do chip (o `mode` vem dele; a caixa com o chip não mostra o
+   `flow-agent-settings-popover`).

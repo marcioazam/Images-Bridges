@@ -111,14 +111,18 @@ duration_ms, images, agent}`. Erros com os mesmos `error_kind` do GPT (`login ne
 [docs/flow-element-map.md](docs/flow-element-map.md).
 
 No compositor do agente do Flow (redesenho de 2026-12-16; botão `agent_settings` na tela e gatilho antigo escondido)
-a geração usa o comando direto `/image` ([registro](docs/2026-12-17-nanobanana-flow-agente-imagem.md)): ajusta modelo,
-proporção e quantidade em "Padrões de imagem" e confere a legenda, escolhe `/image` por clique, digita o prompt literal
-e envia. "Confirmar antes de gerar" e "Mode" só são lidos. Resolução e raciocínio só são ajustados quando o painel tem
-o controle; pedidos explícitos que o painel não tem falham antes do envio (``elemento `resolution` não encontrado no
-Flow (Padrões de imagem não tem …)``) e o padrão é pulado (`null` no resultado). Se o agente pedir confirmação, o
-bridge não confirma: `no_image` com o prefixo `o agente do Flow pediu confirmação antes de gerar; o bridge não
-confirma`. `agent` traz `mode`, `confirm`, `command` (`/image`), `transcript` (`agent_transcript.txt` na pasta de
-artefatos da chamada, 0600) e `messages` (as últimas ≤ 10); no compositor antigo é `null`.
+a geração usa o comando direto `/image` ([registro](docs/2026-12-17-nanobanana-flow-agente-imagem.md)): escolhe
+`/image` por clique, ajusta modelo, proporção, resolução, raciocínio e quantidade no gatilho de configurações que o
+chip do `/image` mostra (o popover antigo, com as mesmas conferências; desde a etapa 2c "Padrões de imagem" não é mais
+escrito), confere que o chip continua, digita o prompt literal e envia. Gatilho que não aparece ao lado do chip falha
+antes do envio (``elemento `settings` não encontrado no Flow (…)``, com `composer.html`). "Confirmar antes de gerar"
+e "Mode" não são tocados. Se o agente pedir confirmação, o bridge não confirma: `no_image` com o prefixo `o agente do
+Flow pediu confirmação antes de gerar; o bridge não confirma`. `agent` traz `mode` (rótulo do botão, lido sem
+clique), `confirm` (`null` desde a etapa 2c), `command` (`/image`), `transcript` (`agent_transcript.txt` na pasta de
+artefatos da chamada, 0600) e `messages` (as últimas ≤ 10); no compositor antigo é `null`. Em qualquer compositor,
+quando o Flow entrega outra quantidade ou uma imagem fora da proporção pedida (±3%), o resultado e a linha do
+`calls.jsonl` ganham `warnings` (frases em pt-BR, por exemplo `o Flow entregou 1 de 2 imagens pedidas`); as imagens
+são mantidas.
 
 ### `nanobanana_status`
 
@@ -132,8 +136,11 @@ fechado com Escape) e a pasta de artefatos; `options` sai desse sub-painel (com 
 `/` no editor, lê os comandos sugeridos em `agent.commands` e apaga o `/`, sem Enter nem envio
 ([registro](docs/2026-12-16-nanobanana-flow-redesenhado.md)). `probe_image_command: true` (só com `check_ui` e
 `probe_commands`) clica uma vez no `/image` desse popup, lê o compositor em ~0,3, 1,5 e 4 s e limpa: sai em
-`agent.image_command` (`clicked`, `states`, `took`, `cleared`) e `image_command.html`, sem Enter, sem outro comando e
-sem envio ([registro](docs/2026-12-17-nanobanana-flow-agente-imagem.md#etapa-2b-ver-e-conferir-como-o-flow-mostra-o-image-escolhido-2026-12-17)).
+`agent.image_command` (`clicked`, `states`, `took`, `settings`, `cleared`, `trigger_hidden_after`) e
+`image_command.html`, sem Enter, sem outro comando e sem envio. Com o chip no lugar, `settings` = `{caption, opened,
+options, closed}`: a legenda do gatilho, um clique de navegação que abre o popover, a leitura do `check_ui` antigo
+(`options`: modelos, proporções, grupos; nada escolhido, HTML em `direct_settings.html`) e o fechamento conferido;
+popover que não fecha fecha o navegador quente. `trigger_hidden_after` diz se o gatilho sumiu com o chip ([registro](docs/2026-12-17-nanobanana-flow-agente-imagem.md#etapa-2b-ver-e-conferir-como-o-flow-mostra-o-image-escolhido-2026-12-17)).
 
 ## Prompts MCP
 

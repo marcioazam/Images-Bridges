@@ -57,8 +57,24 @@ textos de erro com prefixo estável), os subcomandos e as variáveis `AZAM_IMAGE
   com "image"/"imagem". Entrada nova `probe_image_command` do `nanobanana_status` (só com `check_ui` e
   `probe_commands`): clica no `/image`, lê o compositor três vezes e limpa; campo aditivo `agent.image_command`
   (`clicked`, `states`, `took`, `cleared`) e `image_command.html`. O fixture copia o "Padrões de imagem" real.
+- NanoBanana: campo aditivo `warnings` no resultado do `generate_image_nanobanana` e na linha do `calls.jsonl` quando
+  o Flow entrega outra quantidade ou uma imagem fora da proporção pedida (±3%); as imagens são mantidas. A sonda
+  `probe_image_command` ganha `agent.image_command.settings` (`caption`, `opened`, `options`, `closed`: o popover do
+  gatilho que o chip do `/image` mostra, lido sem escolher nada, em `direct_settings.html`) e
+  `agent.image_command.trigger_hidden_after`.
 
 ### Changed
+
+- NanoBanana: etapa 2c do compositor do agente ([registro](docs/2026-12-17-nanobanana-flow-agente-imagem.md)). A
+  geração escolhe o `/image` primeiro e ajusta modelo, proporção, resolução, raciocínio e quantidade no gatilho de
+  configurações que o chip mostra (o popover antigo e suas conferências), depois confere que o chip continua; não
+  abre mais o diálogo do agente nem escreve "Padrões de imagem" (a primeira geração real mostrou que o `/image` segue
+  o gatilho). `agent.mode` vem do rótulo do botão, lido sem clique, e `agent.confirm` passa a `null`; `resolution` e
+  `reasoning` do resultado são os pedidos, como no compositor antigo. Gatilho que não aparece ao lado do chip:
+  ``elemento `settings` não encontrado no Flow (…)`` antes do envio, com `composer.html`. Saem os prefixos de erro do
+  "Padrões de imagem" na geração (`agent_settings_dialog`, `image_defaults`, `image_defaults_panel`, grupo ou entrada
+  que o painel não tem ou não aceita, a legenda que não confere e os de painel/diálogo que não fecham); valem os do
+  popover antigo.
 
 - NanoBanana (Google Flow): interação humana ([registro](docs/2026-12-11-nanobanana-humano-desempenho.md)). O cursor
   desliza em trajetória (≥ 6 `mouseMoved`) até um ponto sorteado dentro do elemento, pausa, segura o botão 50–95 ms e
