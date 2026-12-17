@@ -1,7 +1,9 @@
 //! The NanoBanana flow: project page → login check → agent off, empty composer → references
-//! → settings → prompt → send (never twice, ADR 0007) → wait for the new tiles → download.
+//! → settings → prompt → send (never twice, ADR 0007) → wait for the new tiles → download. In
+//! the agent composer (`agent`): image defaults → `/image` → prompt → send → no confirmation.
 
 use super::{
+    agent::{AgentReport, Setup, CONFIRM_ASKED},
     options::FlowOptions,
     selectors::{script, Target, COMPOSER_CSS},
     settings::SettingsState,
@@ -39,6 +41,8 @@ const SEND_CONFIRM_TOTAL: Duration = Duration::from_secs(12);
 const POLL: Duration = Duration::from_secs(1);
 /// Neither a pending tile nor a new image this long after the send: nothing is generating.
 const START_GRACE: Duration = Duration::from_secs(45);
+/// No tile this long after an agent-mode send: a confirmation request in the conversation fails it.
+const CONFIRM_AFTER: Duration = Duration::from_secs(3);
 /// Polls in a row with no pending tile before a partial result is returned.
 const IDLE_POLLS: u32 = 3;
 const MAX_POLL_ERRORS: u32 = 5;
@@ -53,6 +57,8 @@ pub struct FlowGenerated {
     /// Name Flow suggested per image (its title + id prefix), when the menu download ran.
     pub titles: Vec<Option<String>>,
     pub settings: SettingsState,
+    /// Agent composer only: what its image defaults set and the `agent` output.
+    pub agent: Option<AgentReport>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -155,6 +161,11 @@ pub(super) struct Tracker {
 }
 
 impl Tracker {
+    /// A pending tile or a new image showed up already.
+    pub(super) fn seen(&self) -> bool {
+        self.seen
+    }
+
     pub(super) fn observe(
         &mut self,
         fresh: Vec<String>,
@@ -217,11 +228,20 @@ impl BrowserSession {
         progress: impl Fn(&str),
         artifacts: Option<(&str, &Path)>,
     ) -> Result<FlowGenerated, FlowError> {
-        let work = self.flow_inner(prompt, options, &progress);
+        let mut sent_agent = None;
+        let work = self.flow_inner(prompt, options, &progress, &mut sent_agent);
         let mut result = match timeout_at(deadline, work).await {
             Ok(result) => result,
             Err(_) => Err(FlowError::new(ErrorKind::Timeout, timeout_message(timeout))),
         };
+        // Agent mode past the send, ok or not: the transcript first (the page is still there).
+        if let Some(setup) = sent_agent {
+            let report = self.agent_report(setup, artifacts).await;
+            match &mut result {
+                Ok(generated) => generated.agent = Some(report),
+                Err(error) => error.artifact = error.artifact.take().or(report.artifacts_dir()),
+            }
+        }
         if let (Err(error), Some((call_id, state_dir))) = (&mut result, artifacts) {
             if error.kind.has_page() {
                 error.artifact = artifacts::capture(self, call_id, state_dir).await;
@@ -270,6 +290,7 @@ impl BrowserSession {
         prompt: &str,
         options: &FlowOptions,
         progress: &impl Fn(&str),
+        sent_agent: &mut Option<Setup>,
     ) -> Result<FlowGenerated, FlowError> {
         let steps = self.steps.clone();
         let work_dir = self
@@ -282,7 +303,9 @@ impl BrowserSession {
         progress("abrindo o projeto do Flow…");
         steps.run("login_check", self.require_flow_login()).await?;
         steps.run("prepare", self.prepare_composer()).await?;
-        let result = self.flow_steps(prompt, options, progress, &work_dir).await;
+        let result = self
+            .flow_steps(prompt, options, progress, &work_dir, sent_agent)
+            .await;
         let _ = fs::remove_dir_all(&work_dir);
         result
     }
@@ -293,6 +316,7 @@ impl BrowserSession {
         options: &FlowOptions,
         progress: &impl Fn(&str),
         work_dir: &Path,
+        sent_agent: &mut Option<Setup>,
     ) -> Result<FlowGenerated, FlowError> {
         let steps = self.steps.clone();
         let mut uploads = Vec::new();
@@ -309,20 +333,40 @@ impl BrowserSession {
                 .await?;
         }
         progress("ajustando modelo, proporção e quantidade…");
-        let settings = match steps.run("settings", self.apply_settings(options)).await {
-            Ok(settings) => settings,
-            Err(error) => return Err(self.agent_hint(error).await),
+        let agent = self.agent_mode().await?;
+        let (settings, setup) = if agent {
+            let setup = steps
+                .run("settings", self.apply_image_defaults(options))
+                .await?;
+            (setup.settings(options), Some(setup))
+        } else {
+            (
+                steps.run("settings", self.apply_settings(options)).await?,
+                None,
+            )
         };
         let baseline = steps.run("baseline", self.settled_baseline()).await?;
         progress("enviando o prompt…");
-        steps.run("type", self.type_flow_prompt(prompt)).await?;
+        if let Some(setup) = setup {
+            steps.run("command", self.choose_image_command()).await?;
+            let references = options.references.len();
+            steps
+                .run("type", self.type_agent_prompt(prompt, references))
+                .await?;
+            *sent_agent = Some(setup);
+        } else {
+            steps.run("type", self.type_flow_prompt(prompt)).await?;
+        }
         let pending_before = self.grid_state().await?.pending;
         steps
             .run("send", self.send_flow(&baseline, pending_before))
             .await?;
         let want = usize::from(options.count);
         let ids = steps
-            .run("wait", self.wait_flow(progress, &baseline, &uploads, want))
+            .run(
+                "wait",
+                self.wait_flow(progress, &baseline, &uploads, want, agent),
+            )
             .await?;
         if ids.len() < want {
             warn!(
@@ -354,6 +398,7 @@ impl BrowserSession {
             media_ids: ids,
             titles,
             settings,
+            agent: None,
         })
     }
 
@@ -571,6 +616,7 @@ impl BrowserSession {
         baseline: &[String],
         uploads: &[String],
         want: usize,
+        agent: bool,
     ) -> Result<Vec<String>, FlowError> {
         let sent = Instant::now();
         let mut tracker = Tracker::default();
@@ -592,6 +638,15 @@ impl BrowserSession {
             progress(&format!("gerando…{percent} {}s", sent.elapsed().as_secs()));
             let fresh = new_ids(&state, baseline, uploads);
             match tracker.observe(fresh, &state, want, sent.elapsed()) {
+                // No tile yet in agent mode: a confirmation request is never given (ADR 0007).
+                Outcome::Continue
+                    if agent
+                        && !tracker.seen()
+                        && sent.elapsed() >= CONFIRM_AFTER
+                        && self.agent_asks_confirmation().await? =>
+                {
+                    return Err(FlowError::new(ErrorKind::NoImage, CONFIRM_ASKED));
+                }
                 Outcome::Continue => {}
                 Outcome::Done(ids) => return Ok(ids),
                 Outcome::Failed(text) => {

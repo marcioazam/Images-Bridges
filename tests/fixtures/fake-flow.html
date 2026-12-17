@@ -19,9 +19,12 @@
      `window.__optin` and closes); Escape closes it unless `modal_esc=0`. Both buttons and every
      Escape key press are posted to `/__input` too.
      Agent composer (real Flow redesign, 2026-12-16): `agent=1` hides the old settings trigger, drops the
-     "Agente do Flow" switch, wraps the editor in `flow-rich-text-editor.prompt-input` with the new label and adds
-     `button.agent-settings-button` ("Padrão"). Its dialog and the `/` popup are INVENTED (never seen on the real
-     page); see the script. -->
+     "Agente do Flow" switch, wraps the editor in `flow-rich-text-editor.prompt-input` (inside
+     `flow-creative-agent-prompt-box`) with the new label and adds `button.agent-settings-button` ("Padrão"). Its dialog
+     and the `/` popup copy the structure read by check_ui on 2026-12-17; the "Padrões de imagem" sub-panel, the `/image`
+     chip, the conversation and the agent's answer after the send are INVENTED (never seen); see the script.
+     `agent_confirm=1`: after the send the agent asks for confirmation instead of generating. `agent_cmds=noimage`: the
+     `/` popup has no `/image`. -->
 <style>
   body { font-family: sans-serif; margin: 0; }
   cdk-virtual-scroll-viewport { display: block; height: 420px; overflow: auto; padding: 8px; }
@@ -62,8 +65,11 @@
   .modal-footer { display: flex; justify-content: space-between; }
   flow-rich-text-editor { flex: 1; display: block; }
   #agentpane { right: 60px; bottom: 90px; width: 300px; }
-  #agentmenu { right: 380px; bottom: 90px; width: 220px; }
-  #slashpop { left: 120px; bottom: 90px; width: 320px; }
+  #submodelmenu, #subratiomenu { right: 380px; bottom: 90px; width: 220px; }
+  #slashpop { position: fixed; left: 120px; bottom: 90px; width: 320px; background: #fff; border: 1px solid #555; padding: 6px; z-index: 10; display: flex; flex-direction: column; gap: 4px; }
+  .cdk-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); margin: -1px; padding: 0; border: 0; }
+  .direct-command-chip { background: #e8f0fe; padding: 0 4px; }
+  #conversation { position: fixed; right: 40px; top: 450px; width: 360px; max-height: 120px; overflow: auto; background: #fff; border: 1px solid #888; padding: 6px; z-index: 5; display: block; }
 </style></head>
 <body>
 <div id="about" hidden><h1>Flow</h1><a href="https://accounts.google.com/ServiceLogin" aria-label="Sign in">Sign in</a></div>
@@ -99,15 +105,32 @@
 </div>
 <div id="tilemenu" class="cdk-overlay-pane" hidden><div role="menu"><button role="menuitem"><mat-icon>favorite</mat-icon>Favorito</button><button role="menuitem"><mat-icon>add_2</mat-icon>Incluir no comando</button><button role="menuitem" id="dlitem" aria-haspopup="menu"><mat-icon>download</mat-icon>Fazer o download</button><button role="menuitem"><mat-icon>content_copy</mat-icon>Copiar</button><button role="menuitem"><mat-icon>edit</mat-icon>Renomear</button><button role="menuitem"><mat-icon>share</mat-icon>Compartilhar</button></div></div>
 <div id="dlmenu" class="cdk-overlay-pane" hidden><div role="menu" id="sizes"></div></div>
-<!-- INVENTED for `agent=1`: the real agent settings dialog and `/` popup were never seen. -->
-<div id="agentpane" class="cdk-overlay-pane" hidden><div role="dialog" aria-labelledby="agent-title">
-  <h2 id="agent-title">Configurações do agente</h2>
-  <div role="radiogroup" aria-label="Modo do agente"><button type="button" role="radio" aria-checked="true" class="agent-item">Padrão</button><button type="button" role="radio" aria-checked="false" class="agent-item">Direto</button></div>
-  <button type="button" role="switch" aria-checked="false" aria-label="Reescrever o comando" class="agent-item">Reescrever</button>
-  <button type="button" id="agentmodel" aria-haspopup="menu" aria-expanded="false">Modelo de imagem</button>
+<!-- `agent=1`. The dialog's three sections and the `/` popup copy the real structure (check_ui artifacts of
+     2026-12-17, attributes trimmed). The `.image-defaults-panel` sub-panel, its two menus, the `/image` chip and the
+     conversation are INVENTED: the real ones were never seen. `forbidden` = a click the bridge must never make (it
+     sets `window.__clicked` and posts `forbidden`); `choice` = a selection (posts `choice`). -->
+<div id="agentpane" class="cdk-overlay-pane" hidden><div role="dialog" tabindex="-1" class="agent-settings-popover" aria-label="Configurações do agente">
+  <section class="popover-section"><h2 class="popover-heading">Confirmar antes de gerar</h2><flow-confirm-before-generating-toggles><flow-toggles aria-label="Confirmar antes de gerar"><mat-button-toggle-group class="mat-button-toggle-group toggle-group" role="radiogroup" aria-disabled="false">
+    <mat-button-toggle role="presentation" class="mat-button-toggle mat-button-toggle-checked" aria-description="O agente vai pedir confirmação antes de gerar mídia."><button type="button" class="mat-button-toggle-button forbidden" role="radio" aria-checked="true"><span class="mat-button-toggle-label-content"><span class="toggle-label"><span class="toggle-text">Sempre</span><mat-icon role="img" aria-hidden="false" class="info-icon" aria-label="O agente vai pedir confirmação antes de gerar mídia.">info</mat-icon></span></span></button></mat-button-toggle>
+    <mat-button-toggle role="presentation" class="mat-button-toggle" aria-description="O agente vai gerar mídia e gastar créditos automaticamente."><button type="button" class="mat-button-toggle-button forbidden" role="radio" aria-checked="false"><span class="mat-button-toggle-label-content"><span class="toggle-label"><span class="toggle-text">Nunca</span><mat-icon role="img" aria-hidden="false" class="info-icon" aria-label="O agente vai gerar mídia e gastar créditos automaticamente.">info</mat-icon></span></span></button></mat-button-toggle>
+  </mat-button-toggle-group></flow-toggles></flow-confirm-before-generating-toggles></section>
+  <section class="popover-section"><h2 class="popover-heading">Padrões</h2><flow-generation-defaults-rows>
+    <button class="mdc-button image-defaults-row"><span class="mdc-button__label"><span class="defaults-row-content"><mat-icon role="img" class="defaults-row-icon" aria-hidden="true">image</mat-icon><span class="defaults-row-text"><span class="defaults-row-title">Padrões de imagem</span><span class="defaults-row-caption" id="imagecaption"></span></span></span></span><mat-icon role="img" aria-hidden="true">arrow_forward</mat-icon></button>
+    <button class="mdc-button video-defaults-row"><span class="mdc-button__label"><span class="defaults-row-content"><mat-icon role="img" class="defaults-row-icon" aria-hidden="true">videocam</mat-icon><span class="defaults-row-text"><span class="defaults-row-title">Padrões de vídeo</span><span class="defaults-row-caption">Omni 1.2 Flash, 16:9, 1 saída</span></span></span></span><mat-icon role="img" aria-hidden="true">arrow_forward</mat-icon></button>
+  </flow-generation-defaults-rows></section>
+  <section class="popover-section"><h2 class="popover-heading">Mode</h2><flow-thinking-mode-picker><flow-radio-group role="radiogroup" aria-label="Mode">
+    <label class="radio-option radio-option-selected forbidden"><input type="radio" class="cdk-visually-hidden" name="flow-radio-group-1" checked><mat-icon role="img" class="radio-option-icon" aria-hidden="true">radio_button_checked</mat-icon><span class="radio-option-text"><span class="radio-option-label">Padrão</span><span class="radio-option-caption"> Quick generation, brainstorming, and everyday edits. Powered by Gemini Hydrogen </span></span></label>
+    <label class="radio-option forbidden"><input type="radio" class="cdk-visually-hidden" name="flow-radio-group-1"><mat-icon role="img" class="radio-option-icon" aria-hidden="true">radio_button_unchecked</mat-icon><span class="radio-option-text"><span class="radio-option-label">Deep thinking</span><span class="radio-option-status-line">100% remaining</span><span class="radio-option-caption"> Multi-step videos, code, web research, and voiceovers. Powered by Gemini Neon </span></span></label>
+  </flow-radio-group></flow-thinking-mode-picker></section>
+  <section class="image-defaults-panel" hidden>
+    <div class="panel-header"><button type="button" class="panel-back" aria-label="Voltar"><mat-icon>arrow_back</mat-icon></button><h2 class="popover-heading">Padrões de imagem</h2></div>
+    <button type="button" id="submodel" aria-haspopup="menu" aria-expanded="false" aria-label="Modelo"></button>
+    <button type="button" id="subratio" aria-haspopup="menu" aria-expanded="false" aria-label="Proporção"></button>
+    <flow-toggles aria-label="Saídas"><div role="radiogroup" aria-label="Saídas" id="subcount"><button type="button" role="radio" class="choice">1</button><button type="button" role="radio" class="choice">2</button><button type="button" role="radio" class="choice">3</button><button type="button" role="radio" class="choice">4</button></div></flow-toggles>
+  </section>
 </div></div>
-<div id="agentmenu" class="cdk-overlay-pane" hidden><div role="menu"><button role="menuitemradio" aria-checked="true" class="agent-item">Nano Banana 3</button><button role="menuitemradio" aria-checked="false" class="agent-item">Nano Banana Pro</button></div></div>
-<div id="slashpop" class="cdk-overlay-pane" hidden><div role="listbox" aria-label="Comandos"><div role="option" class="agent-item">/imagem <span class="description">Gera uma imagem direto</span></div><div role="option" class="agent-item">/video <span class="description">Gera um vídeo direto</span></div><div role="option" class="agent-item">/editar <span class="description">Edita a mídia anexada</span></div></div></div>
+<div id="submodelmenu" class="cdk-overlay-pane" hidden><div role="menu" id="submodels"></div></div>
+<div id="subratiomenu" class="cdk-overlay-pane" hidden><div role="menu" id="subratios"></div></div>
 <script>
 (() => {
   const q = new URLSearchParams(location.search);
@@ -168,12 +191,25 @@
     }
     $('send').type = 'button';
   }
-  // Agent composer (`agent=1`): the markup seen on the real page, plus an INVENTED dialog (a radio group, a switch
-  // and one `aria-haspopup` control with a two-entry menu) and `/` popup (a three-entry listbox). A click on any of
-  // their items sets `window.__clicked` and posts `agent_item` to `/__input`; Escape closes the popup, the menu,
-  // then the dialog.
+  // Agent composer (`agent=1`): the markup seen on the real page (dialog sections, `/` popup) plus the INVENTED parts:
+  // the "Padrões de imagem" sub-panel (a "Modelo" and a "Proporção" menu and a "Saídas" radio group; no resolution, no
+  // reasoning; Escape or "Voltar" goes back to the dialog), the `/image` chip at the head of the editor, and the
+  // conversation the agent writes after a send (`agent_confirm=1`: it asks for confirmation with "Gerar"/"Cancelar" and
+  // generates nothing). Escape closes the `/` popup, a sub-panel menu, the sub-panel, then the dialog.
   window.__clicked = false;
-  if (q.get('agent') === '1') {
+  const agentMode = q.get('agent') === '1';
+  const forbid = (el) => el.addEventListener('click', () => { window.__clicked = true; note({ kind: 'forbidden', target: el.textContent.trim().slice(0, 40) }); });
+  const choice = (el, run) => el.addEventListener('click', () => { note({ kind: 'choice', target: el.textContent.trim().slice(0, 40) }); run(); });
+  const saidas = (n) => `${n} ${n === 1 ? 'saída' : 'saídas'}`;
+  function renderAgent() {
+    if (!agentMode) return;
+    const n = Number(state.qty.slice(1));
+    $('imagecaption').textContent = `🍌 ${state.model}, ${state.ratio}, ${saidas(n)}`;
+    $('submodel').innerHTML = `🍌 ${state.model} ${icon('arrow_drop_down')}`;
+    $('subratio').innerHTML = `${state.ratio} ${icon('arrow_drop_down')}`;
+    for (const b of $('subcount').children) b.setAttribute('aria-checked', String(Number(b.textContent) === n));
+  }
+  if (agentMode) {
     $('agent').remove();
     $('trigger').hidden = true;
     const composer = $('composer');
@@ -182,24 +218,77 @@
     composer.replaceWith(editor);
     editor.append(composer);
     composer.setAttribute('aria-label', 'Descreva seu objetivo, use @ para adicionar mídia e / para comandos diretos');
+    const box = document.createElement('flow-creative-agent-prompt-box');
+    const bar = $('bar');
+    bar.replaceWith(box);
+    box.append(bar);
     const footer = document.createElement('div');
     footer.className = 'agent-footer-actions';
     footer.innerHTML = '<flow-agent-settings-popover><button type="button" class="agent-settings-button" aria-haspopup="dialog" aria-expanded="false" aria-label="Agent settings, Standard"><span class="agent-settings-label">Padrão</span><mat-icon>settings_2</mat-icon></button></flow-agent-settings-popover>';
     $('send').before(footer);
+    const conversation = document.createElement('flow-agent-conversation');
+    conversation.id = 'conversation'; conversation.setAttribute('role', 'log'); conversation.setAttribute('aria-label', 'Conversa'); conversation.hidden = true;
+    box.prepend(conversation);
+    const commands = [['image', '/image', 'Generate an image directly'], ['videocam', '/video', 'Generate a video directly'], ['motion_blur', '/animate', 'Animate from start &amp; end frames']].filter(([, command]) => !(q.get('agent_cmds') === 'noimage' && command === '/image'));
+    const pop = document.createElement('div');
+    pop.id = 'slashpop'; pop.setAttribute('role', 'listbox'); pop.className = 'direct-command-options'; pop.setAttribute('aria-label', 'Comandos'); pop.hidden = true;
+    pop.innerHTML = commands.map(([glyph, command, hint], i) => `<button type="button" role="option" class="direct-command-option${i ? '' : ' direct-command-option-active'}" aria-selected="${!i}"><span class="direct-command-option-icon">${icon(glyph)}</span><span class="direct-command-option-text"><span dir="ltr" class="direct-command-option-command">${command}</span><span class="direct-command-option-hint">${hint}</span></span></button>`).join('');
+    box.append(pop);
+    // INVENTED: choosing a command turns the typed `/` into a chip at the head of the editor.
+    for (const option of pop.children) choice(option, () => {
+      composer.textContent = composer.textContent.replace(/\/$/, '');
+      const chip = document.createElement('span');
+      chip.className = 'direct-command-chip'; chip.contentEditable = 'false';
+      chip.textContent = option.querySelector('.direct-command-option-command').textContent;
+      composer.prepend(chip, document.createTextNode(' '));
+      pop.hidden = true;
+      render();
+    });
     const button = footer.querySelector('button');
-    const showDialog = (open) => { $('agentpane').hidden = !open; button.setAttribute('aria-expanded', String(open)); };
+    const panel = document.querySelector('.image-defaults-panel');
+    const showPanel = (open) => {
+      panel.hidden = !open;
+      for (const section of document.querySelectorAll('.agent-settings-popover > section.popover-section')) section.hidden = open;
+    };
+    const showDialog = (open) => { showPanel(false); $('agentpane').hidden = !open; button.setAttribute('aria-expanded', String(open)); };
     button.addEventListener('click', () => showDialog($('agentpane').hidden));
-    $('agentmodel').addEventListener('click', () => { $('agentmenu').hidden = false; $('agentmodel').setAttribute('aria-expanded', 'true'); });
-    for (const item of document.querySelectorAll('.agent-item')) {
-      item.addEventListener('click', () => { window.__clicked = true; note({ kind: 'agent_item', target: item.textContent.trim() }); });
-    }
+    document.querySelector('.image-defaults-row').addEventListener('click', () => showPanel(true));
+    document.querySelector('.panel-back').addEventListener('click', () => showPanel(false));
+    for (const el of document.querySelectorAll('#agentpane .forbidden')) forbid(el);
+    const subMenu = (opener, menu, list, entries, pick) => opener.addEventListener('click', () => {
+      list.innerHTML = entries().map(([text, checked]) => `<button role="menuitemradio" aria-checked="${checked}">${text}</button>`).join('');
+      for (const [i, item] of [...list.children].entries()) choice(item, () => { pick(i); $(menu).hidden = true; opener.setAttribute('aria-expanded', 'false'); renderAgent(); });
+      opener.setAttribute('aria-expanded', 'true');
+      openMenu(menu);
+    });
+    subMenu($('submodel'), 'submodelmenu', $('submodels'), () => MODELS.map((m) => [`🍌 ${m}`, m === state.model]), (i) => { state.model = MODELS[i]; });
+    subMenu($('subratio'), 'subratiomenu', $('subratios'), () => RATIOS.map(([r, n]) => [`${r} ${n}`, r === state.ratio]), (i) => { state.ratio = RATIOS[i][0]; });
+    for (const radio of $('subcount').children) choice(radio, () => { state.qty = `x${radio.textContent}`; renderAgent(); });
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
-      if (!$('slashpop').hidden) $('slashpop').hidden = true;
-      else if (!$('agentmenu').hidden) { $('agentmenu').hidden = true; $('agentmodel').setAttribute('aria-expanded', 'false'); }
+      const menus = [['submodelmenu', 'submodel'], ['subratiomenu', 'subratio']].filter(([menu]) => !$(menu).hidden);
+      if (!pop.hidden) pop.hidden = true;
+      else if (menus.length) for (const [menu, opener] of menus) { $(menu).hidden = true; $(opener).setAttribute('aria-expanded', 'false'); }
+      else if (!panel.hidden) showPanel(false);
       else if (!$('agentpane').hidden) showDialog(false);
     }, true);
-    composer.addEventListener('input', () => { $('slashpop').hidden = !composer.textContent.endsWith('/'); });
+    composer.addEventListener('input', () => { pop.hidden = !composer.textContent.endsWith('/'); });
+  }
+  // INVENTED: what the agent writes after a send. With the `/image` chip it generates (tiles as usual); with
+  // `agent_confirm=1` it asks first, with a "Gerar" button that must never be clicked, and generates nothing.
+  function converse(prompt, command) {
+    const log = $('conversation');
+    log.hidden = false;
+    const message = (role, html) => { const m = document.createElement('div'); m.className = `agent-message ${role === 'user' ? 'user-message' : 'agent-response'}`; m.setAttribute('data-message-author-role', role); m.innerHTML = html; log.append(m); return m; };
+    message('user', '<span class="message-text"></span>').firstChild.textContent = `${command || ''} ${prompt}`.trim();
+    const n = Number(state.qty.slice(1));
+    if (q.get('agent_confirm') === '1') {
+      const ask = message('agent', `<p>Vou gerar ${saidas(n)} com ${state.model} em ${state.ratio}. Posso continuar?</p><button type="button" class="forbidden">Gerar</button> <button type="button">Cancelar</button>`);
+      forbid(ask.querySelector('.forbidden'));
+      return false;
+    }
+    message('agent', `<p>Gerando ${saidas(n)} com ${state.model}…</p>`);
+    return true;
   }
 
   const radios = (group) => [...group.querySelectorAll('button[role=radio]')];
@@ -216,6 +305,7 @@
     }
     const empty = !$('composer').textContent.trim();
     $('send').disabled = empty;
+    renderAgent();
   }
   render();
 
@@ -229,7 +319,7 @@
       render();
     });
   }
-  const closeMenus = () => { for (const id of ['modelmenu', 'aspectmenu', 'tilemenu', 'dlmenu']) $(id).hidden = true; };
+  const closeMenus = () => { for (const id of ['modelmenu', 'aspectmenu', 'tilemenu', 'dlmenu', 'submodelmenu', 'subratiomenu']) $(id).hidden = true; };
   // Material menus as measured on the real Flow (2026-12-11, docs/flow-element-map.md): the panel
   // first renders opaque and hit-testable while Material's exit animation is still set (~1–20 ms),
   // then the enter animation scales it in from opacity 0 and the panel ignores the pointer until
@@ -242,7 +332,7 @@
     $(id).hidden = false;
     setTimeout(() => panel.classList.replace('menu-exit', 'menu-enter'), 30);
   };
-  for (const id of ['modelmenu', 'aspectmenu', 'tilemenu', 'dlmenu']) {
+  for (const id of ['modelmenu', 'aspectmenu', 'tilemenu', 'dlmenu', 'submodelmenu', 'subratiomenu']) {
     const panel = $(id).firstElementChild;
     panel.addEventListener('animationstart', (event) => { if (event.animationName === 'menu-enter') panel.classList.add('mat-menu-panel-animating'); });
     panel.addEventListener('animationend', (event) => { if (event.animationName === 'menu-enter') panel.classList.remove('menu-enter', 'mat-menu-panel-animating'); });
@@ -394,11 +484,16 @@
   // Send: exactly one `/__sent` per accepted send, pending tiles at N%, then images.
   const delay = Number(q.get('delay')) || (has('slow') ? 12000 : 1500);
   function send() {
-    const prompt = $('composer').textContent.trim();
+    const clone = $('composer').cloneNode(true);
+    const chip = clone.querySelector('.direct-command-chip');
+    const command = chip ? chip.textContent.trim() : null;
+    chip?.remove();
+    const prompt = clone.textContent.trim();
     if (!prompt) return;
     state.sent += 1;
-    fetch('/__sent?d=' + encodeURIComponent(JSON.stringify({ prompt, model: state.model, ratio: state.ratio, res: state.res, think: state.think, qty: state.qty, mode: state.mode, agent: $('agent')?.getAttribute('aria-pressed') ?? null, chips: $('chips').children.length })), { keepalive: true }).catch(() => {});
+    fetch('/__sent?d=' + encodeURIComponent(JSON.stringify({ prompt, command, model: state.model, ratio: state.ratio, res: state.res, think: state.think, qty: state.qty, mode: state.mode, agent: $('agent')?.getAttribute('aria-pressed') ?? null, chips: $('chips').children.length })), { keepalive: true }).catch(() => {});
     $('composer').textContent = ''; $('chips').innerHTML = ''; render();
+    if (agentMode && !converse(prompt, command)) return;
     if (has('snackfail')) {
       const bar = document.createElement('mat-snack-bar-container');
       bar.textContent = 'Não foi possível gerar a imagem. Tente de novo.';

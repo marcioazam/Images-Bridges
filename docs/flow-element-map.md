@@ -142,8 +142,9 @@ Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, 
 
 ### Compositor do agente (redesenho de 2026-12-16)
 
-Visto no Flow real em 2026-12-16 entre 15:21 e 23:05 UTC ([registro](2026-12-16-nanobanana-flow-redesenhado.md)).
-A ponte ainda não gera nesse modo (etapa 2); hoje só o lê.
+Visto no Flow real em 2026-12-16 entre 15:21 e 23:05 UTC ([registro](2026-12-16-nanobanana-flow-redesenhado.md)); o
+diálogo do agente e o popup de `/` foram lidos pela sonda em 2026-12-17 00:27 UTC. A ponte gera nesse modo pelo
+comando direto `/image` desde a etapa 2 ([registro](2026-12-17-nanobanana-flow-agente-imagem.md)).
 - O compositor virou um cartão flutuante de conversa (`flow-creative-agent-prompt-box`), com o cabeçalho "Nova
   conversa" (`flow-agent-session-picker`).
 - Editor: ProseMirror `div[role=textbox][contenteditable]` em `flow-rich-text-editor.prompt-input`, aria-label
@@ -153,7 +154,27 @@ A ponte ainda não gera nesse modo (etapa 2); hoje só o lê.
   o `settings` sai `missing`. O switch "Agente do Flow" (`agent_toggle`) sumiu.
 - Botão novo `agent_settings` em `div.agent-footer-actions > flow-agent-settings-popover`: `aria-haspopup="dialog"`,
   `aria-expanded`, aria-label "Agent settings, Standard", rótulo `.agent-settings-label` com o modo ("Padrão"), ícone
-  `settings_2`, sem `aria-controls`. O diálogo que ele abre nunca foi visto.
+  `settings_2`, sem `aria-controls`.
+- **Diálogo do agente** (visto): `div[role=dialog].agent-settings-popover[aria-label="Configurações do agente"]`, três
+  seções `h2.popover-heading`:
+  1. "Confirmar antes de gerar": `mat-button-toggle-group[role=radiogroup]` com `button[role=radio]` "Sempre"
+     (`aria-checked=true`; aria-description "O agente vai pedir confirmação antes de gerar mídia.") e "Nunca" ("… vai
+     gerar mídia e gastar créditos automaticamente."). Preferência da conta: a ponte só lê (`agent.confirm`).
+  2. "Padrões": `flow-generation-defaults-rows` com `button.image-defaults-row` (`.defaults-row-title` "Padrões de
+     imagem", `.defaults-row-caption` "🍌 Nano Banana 3, 16:9, 2 saídas", ícone `arrow_forward`) e
+     `button.video-defaults-row` ("Padrões de vídeo", "Omni 1.2 Flash, 16:9, 1 saída").
+  3. "Mode": `flow-thinking-mode-picker` → `flow-radio-group[role=radiogroup][aria-label=Mode]` com
+     `label.radio-option` "Padrão" (selecionado) e "Deep thinking" (input `cdk-visually-hidden`). Só lido.
+- **Sub-painel "Padrões de imagem"** (nunca visto): a ponte clica na linha (navegação) e lê o diálogo de novo. Grupo
+  de escolha = `[role=radiogroup]` visível (rádios `[role=radio]` ou os `label` dos inputs) ou menu de um
+  `[aria-haspopup]` (até 6, cada um aberto, lido e fechado com Escape). A dimensão de cada grupo vem das entradas
+  ("Nano Banana" = modelo; todas `N:M` = proporção; `1k/2k/4k` = resolução; Baixo/Médio/Alto = raciocínio; números
+  = quantidade); grupo sem dimensão nunca é clicado. Sai com Escape ou, se o painel ficar, com o voltar
+  ("Voltar"/"Back"/`arrow_back`).
+- **Popup de `/`** (visto): `div[role=listbox].direct-command-options[aria-label=Comandos]` com
+  `button[role=option].direct-command-option`, cada um com `.direct-command-option-command` e
+  `.direct-command-option-hint`: `/image` "Generate an image directly" (`aria-selected=true`,
+  `.direct-command-option-active`), `/video` "Generate a video directly", `/animate` "Animate from start & end frames".
 - O "Iniciar geração" (`send`) segue `button.generate-icon-button[type=submit]`.
 - A barra lateral mostra "Todas as mídias", "Conversas" e "Ferramentas" ("Criar ferramenta").
 - **`check_ui` nesse modo:** o mapa sai com `settings: "missing"` e `options: null`, e o campo `agent` traz a sonda
@@ -161,8 +182,25 @@ A ponte ainda não gera nesse modo (etapa 2); hoje só o lê.
   menus dele, fechando cada um com Escape, e fecha o diálogo com Escape. Nada dentro dele é escolhido. Com
   `probe_commands: true`, digita um `/`, lê o popup de comandos, aperta Escape e apaga o `/`. O HTML lido vai para
   `artifacts/check-<uuid>/` (`agent_settings.html`, `commands.html`).
-- **Geração nesse modo:** falha como antes em `settings` (``elemento `settings` não encontrado no Flow …``), com a
-  dica de rodar o `nanobanana_status` com `check_ui`.
+- **`check_ui` (etapa 2):** depois do diálogo, abre "Padrões de imagem", lê título, controles e grupos
+  (`agent.image_defaults`), sai e fecha; `options` sai desse sub-painel. HTML em `image_defaults.html`.
+- **Geração nesse modo** (`agent_settings` na tela e `settings` ausente ou escondido; com o gatilho visível vale o
+  caminho antigo):
+  1. preparo de sempre (tour, modal, composer vazio) e referências pelo upload de sempre;
+  2. diálogo → "Padrões de imagem" → modelo, proporção, quantidade (resolução e raciocínio só se o painel tiver);
+     clique só quando difere, conferido depois; sai, fecha e confere a `.defaults-row-caption`;
+  3. `/` no editor, espera o listbox e clica no `/image` exato (nunca Enter); confere listbox fechado e `/image` como
+     chip ou texto inicial (``elemento `image_command` …`` se não);
+  4. prompt literal (`Input.insertText`, cursor no fim); confere o texto todo (espaços normalizados, depois do
+     `/image`) e o número de chips de referência;
+  5. "Iniciar geração": daqui em diante conta como enviado (ADR 0007);
+  6. sem bloco novo em 3 s e com botão "Gerar"/"Generate"/"Confirmar"/"Confirm"/"Continuar" visível na conversa
+     (`flow-agent-conversation` ou `[role=log]`): `no_image`, sem clicar; senão coleta e baixa como antes;
+  7. a conversa visível vai para `agent_transcript.txt` (0600, ≤ 200 KB, URLs removidas) e para `agent` no
+     resultado.
+- **Inventado no fixture** (`agent=1`, nunca visto): o sub-painel (menus "Modelo" e "Proporção", rádios "Saídas", sem
+  resolução nem raciocínio), o chip `/image` no começo do editor, a conversa (`flow-agent-conversation[role=log]`,
+  mensagens com `data-message-author-role`) e o pedido de confirmação (`agent_confirm=1`).
 
 ### Painel de configurações (`settings`)
 

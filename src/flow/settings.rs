@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{path::Path, time::Duration};
 use tokio::time::{sleep, Instant};
+use tracing::warn;
 
 const STEP_WAIT: Duration = Duration::from_secs(10);
 const VERIFY_WAIT: Duration = Duration::from_secs(4);
@@ -229,9 +230,9 @@ impl BrowserSession {
     }
 
     /// Read-only map: strategy per element and the live options. Opens the popover and its
-    /// two menus to read them (skipped, `options: null`, when the trigger is missing); with the
-    /// agent composer, `agent` is its probe (`probe_agent`). Selects nothing and sends nothing;
-    /// types only the `/` of `probe_commands`, then erases it.
+    /// two menus to read them; with the agent composer, `agent` is its probe (`probe_agent`) and,
+    /// without the trigger, `options` come from its "Padrões de imagem" (null when unmappable).
+    /// Selects nothing and sends nothing; types only the `/` of `probe_commands`, then erases it.
     pub async fn inspect_flow(
         &self,
         probe_commands: bool,
@@ -277,12 +278,19 @@ impl BrowserSession {
         };
         let options = read.await;
         self.close_settings().await;
-        let options = options?;
-        let agent = if found.contains(&Target::AgentSettings) {
-            self.probe_agent(probe_commands, state_dir).await?
-        } else {
-            Value::Null
-        };
+        let mut options = options?;
+        let mut agent = Value::Null;
+        if found.contains(&Target::AgentSettings) {
+            let (probe, mapped) = self.probe_agent(probe_commands, state_dir).await?;
+            agent = probe;
+            // Agent mode (no settings trigger): the live options come from "Padrões de imagem".
+            if !found.contains(&Target::Settings) {
+                if mapped.is_null() {
+                    warn!("the image defaults could not be mapped to options");
+                }
+                options = mapped;
+            }
+        }
         Ok(json!({"elements": elements, "options": options, "agent": agent}))
     }
 }

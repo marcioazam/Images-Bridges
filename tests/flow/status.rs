@@ -4,8 +4,8 @@
 
 use crate::common::*;
 use crate::{
-    error_kind, flow_profile, flow_session, inputs_during, nanobanana, nanobanana_status, of_kind,
-    sends_during, CALL_WAIT, TOOL,
+    flow_profile, flow_session, inputs_during, nanobanana_status, of_kind, sends_during, CALL_WAIT,
+    TOOL,
 };
 use serde_json::{json, Value};
 use serial_test::serial;
@@ -143,8 +143,8 @@ fn artifact(agent: &Value, name: &str) -> String {
     fs::read_to_string(dir.join(name)).unwrap()
 }
 
-/// The agent composer (`agent=1`): `settings` is missing, yet check_ui maps the page, reads
-/// the agent settings dialog and its one menu, chooses nothing and closes both with Escape.
+/// The agent composer (`agent=1`, real dialog markup of 2026-12-17): `settings` is missing, yet check_ui maps the
+/// page, reads the agent settings dialog (confirm toggles, defaults rows, Mode), chooses nothing and closes it.
 #[test]
 #[ignore = "requer Chrome + Xvfb (DISPLAY)"]
 #[serial]
@@ -161,25 +161,22 @@ fn check_ui_on_the_agent_composer_reads_the_agent_dialog_without_choosing() {
     assert_eq!(ui["agent_toggle"], "missing", "{ui:?}");
     assert_eq!(ui["agent_settings"], "css", "{ui:?}");
     assert_eq!(ui["composer"], "css", "{ui:?}");
-    assert!(structured["options"].is_null(), "{structured}");
     let agent = &structured["agent"];
     assert_eq!(agent["mode"], "Padrão", "{agent}");
     assert_eq!(agent["label"], "Agent settings, Standard");
     assert_eq!(agent["dialog"], true);
     assert_eq!(agent["title"], "Configurações do agente");
-    assert_eq!(control(agent, "Padrão")["role"], "radio");
-    assert_eq!(control(agent, "Padrão")["checked"], "true");
-    assert_eq!(control(agent, "Direto")["checked"], "false");
-    assert_eq!(control(agent, "Reescrever o comando")["role"], "switch");
-    assert_eq!(control(agent, "Reescrever o comando")["checked"], "false");
-    assert_eq!(control(agent, "Modelo de imagem")["haspopup"], "menu");
-    assert_eq!(control(agent, "Modelo de imagem")["tag"], "button");
-    let menus = agent["menus"].as_array().expect("menus");
-    assert_eq!(menus.len(), 1, "{menus:?}");
-    assert_eq!(menus[0]["opener"], "Modelo de imagem");
     assert_eq!(
-        menus[0]["entries"],
-        json!([{"text": "Nano Banana 3", "checked": "true"}, {"text": "Nano Banana Pro", "checked": "false"}])
+        agent["headings"],
+        json!(["Confirmar antes de gerar", "Padrões", "Mode"])
+    );
+    assert_eq!(control(agent, "Sempre")["role"], "radio");
+    assert_eq!(control(agent, "Sempre")["checked"], "true");
+    assert_eq!(control(agent, "Nunca")["checked"], "false");
+    assert_eq!(control(agent, "Nunca")["tag"], "button");
+    assert!(
+        agent["menus"].as_array().expect("menus").is_empty(),
+        "the real dialog has no menu opener: {agent}"
     );
     assert_eq!(agent["closed"], true, "the dialog closed with Escape");
     assert!(
@@ -187,25 +184,96 @@ fn check_ui_on_the_agent_composer_reads_the_agent_dialog_without_choosing() {
         "no typing without probe_commands"
     );
     let html = artifact(agent, "agent_settings.html");
-    assert!(html.contains("Configurações do agente") && html.contains("Nano Banana Pro"));
-    // Read only: no item clicked (`window.__clicked` posts `agent_item`), only the two openers,
-    // and one Escape each for the menu and the dialog.
-    assert!(of_kind(&records, "agent_item").is_empty(), "{records:?}");
-    let clicks: Vec<&Value> = of_kind(&records, "click")
-        .iter()
-        .map(|click| &click["target"])
-        .collect();
-    assert_eq!(
-        clicks,
-        [
-            &json!("Agent settings, Standard"),
-            &json!("Modelo de imagem")
-        ]
-    );
-    assert_eq!(of_kind(&records, "key").len(), 2, "{records:?}");
+    assert!(html.contains("Confirmar antes de gerar") && html.contains("Deep thinking"));
+    // Read only: no forbidden click (confirm toggles, Mode) and no choice.
+    assert!(of_kind(&records, "forbidden").is_empty(), "{records:?}");
+    assert!(of_kind(&records, "choice").is_empty(), "{records:?}");
     assert!(call_lines(home.path()).is_empty(), "check_ui is not a call");
     drop(client);
     assert_no_process_with(&flow_profile(&home));
+}
+
+/// The group of `agent.image_defaults.groups` for `dimension`.
+fn group<'a>(defaults: &'a Value, dimension: &str) -> &'a Value {
+    defaults["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .find(|group| group["dimension"] == dimension)
+        .unwrap_or_else(|| panic!("group {dimension} in {defaults}"))
+}
+
+/// Stage 2: check_ui opens "Padrões de imagem" (a navigation click), reads its controls, its two menus and its
+/// radio group, maps them to `options`, leaves with Escape and closes the dialog; it never selects anything.
+#[test]
+#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
+#[serial]
+fn check_ui_reads_the_image_defaults_sub_panel_without_choosing() {
+    let (_home, mut client) = flow_session("mode=ok&agent=1");
+    let ((outcome, sent), records) = inputs_during(|| {
+        sends_during(|| nanobanana_status(&mut client, json!({"check_ui": true})))
+    });
+    assert!(!outcome.is_error(), "{}", outcome.text());
+    assert!(sent.is_empty(), "check_ui sends nothing: {sent:?}");
+    let structured = &outcome.result["structuredContent"];
+    let agent = &structured["agent"];
+    let defaults = &agent["image_defaults"];
+    assert_eq!(defaults["title"], "Padrões de imagem", "{defaults}");
+    assert_eq!(defaults["caption"], "🍌 Nano Banana 3, 16:9, 2 saídas");
+    assert_eq!(defaults["left"], true, "{defaults}");
+    let names: Vec<&str> = defaults["controls"]
+        .as_array()
+        .expect("controls")
+        .iter()
+        .filter_map(|control| control["name"].as_str())
+        .collect();
+    for name in ["Voltar", "Modelo", "Proporção", "1", "4"] {
+        assert!(names.contains(&name), "{name} in {names:?}");
+    }
+    let model = group(defaults, "model");
+    assert_eq!(model["kind"], "menu");
+    assert_eq!(model["label"], "Modelo");
+    assert_eq!(model["entries"].as_array().unwrap().len(), 4, "{model}");
+    assert!(model["entries"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({"text": "Nano Banana 3", "checked": true, "disabled": false})));
+    let ratio = group(defaults, "aspect_ratio");
+    assert_eq!(ratio["entries"].as_array().unwrap().len(), 14, "{ratio}");
+    assert!(ratio["entries"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({"text": "16:9 Widescreen", "checked": true, "disabled": false})));
+    let count = group(defaults, "count");
+    assert_eq!(count["kind"], "radiogroup");
+    assert_eq!(
+        count["entries"][1],
+        json!({"text": "2", "checked": true, "disabled": false})
+    );
+    let options = &structured["options"];
+    assert_eq!(options["model"], "Nano Banana 3", "{options}");
+    assert_eq!(options["models"].as_array().unwrap().len(), 4);
+    assert_eq!(options["aspect_ratio"], "16:9");
+    assert_eq!(options["aspect_ratios"].as_array().unwrap().len(), 14);
+    assert_eq!(options["counts"], json!(["1", "2", "3", "4"]));
+    assert!(options["resolutions"].is_null() && options["reasoning_levels"].is_null());
+    assert_eq!(options["trigger"], "🍌 Nano Banana 3, 16:9, 2 saídas");
+    assert_eq!(agent["closed"], true);
+    let html = artifact(agent, "image_defaults.html");
+    assert!(html.contains("Padrões de imagem") && html.contains("Widescreen"));
+    // The row, then the two menus; never an entry, a radio, a confirm toggle or Mode.
+    assert!(of_kind(&records, "forbidden").is_empty(), "{records:?}");
+    assert!(of_kind(&records, "choice").is_empty(), "{records:?}");
+    let clicks: Vec<String> = of_kind(&records, "click")
+        .iter()
+        .map(|click| click["target"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(clicks.len(), 4, "{clicks:?}");
+    assert_eq!(clicks[0], "Agent settings, Standard");
+    assert!(clicks[1].contains("Padrões de imagem"), "{clicks:?}");
+    assert_eq!(&clicks[2..], ["Modelo", "Proporção"]);
+    // Two menus, the sub-panel, the dialog: one Escape each.
+    assert_eq!(of_kind(&records, "key").len(), 4, "{records:?}");
 }
 
 /// `probe_commands: true` types one `/`, reads the suggestion popup, presses Escape and clears
@@ -231,12 +299,16 @@ fn probe_commands_reads_the_slash_popup_and_leaves_the_editor_empty() {
     assert_eq!(commands.len(), 3, "{commands:?}");
     assert_eq!(
         commands[0],
-        json!({"text": "/imagem", "label": null, "role": "option", "secondary": "Gera uma imagem direto"})
+        json!({"text": "/imageGenerate an image directly", "label": null, "role": "option", "secondary": null})
     );
-    assert_eq!(commands[2]["text"], "/editar");
+    assert_eq!(
+        commands[2]["text"],
+        "/animateAnimate from start & end frames"
+    );
     assert!(artifact(agent, "commands.html").contains("/video"));
     assert!(artifact(agent, "agent_settings.html").contains("Configurações do agente"));
-    assert!(of_kind(&records, "agent_item").is_empty(), "{records:?}");
+    assert!(of_kind(&records, "forbidden").is_empty(), "{records:?}");
+    assert!(of_kind(&records, "choice").is_empty(), "{records:?}");
     let targets: Vec<&Value> = of_kind(&records, "click")
         .iter()
         .map(|click| &click["target"])
@@ -245,8 +317,8 @@ fn probe_commands_reads_the_slash_popup_and_leaves_the_editor_empty() {
         targets.contains(&&json!("Apagar comando")),
         "cleared through the clear path: {targets:?}"
     );
-    // The menu, the dialog and the popup: one Escape each.
-    assert_eq!(of_kind(&records, "key").len(), 3, "{records:?}");
+    // The two sub-panel menus, the sub-panel, the dialog and the popup: one Escape each.
+    assert_eq!(of_kind(&records, "key").len(), 5, "{records:?}");
     drop(client);
     assert_no_process_with(&flow_profile(&home));
 }
@@ -273,27 +345,4 @@ fn probe_commands_without_check_ui_is_a_validation_error() {
     assert!(!plain.is_error(), "{}", plain.text());
     assert!(plain.result["structuredContent"]["agent"].is_null());
     assert!(!Path::new(&flow_profile(&home)).exists(), "no Chrome");
-}
-
-/// A generation on the agent composer still fails at `settings` (stage 1 changes no
-/// generation), with the same kind and prefix plus a hint, and sends nothing.
-#[test]
-#[ignore = "requer Chrome + Xvfb (DISPLAY)"]
-#[serial]
-fn generation_on_the_agent_composer_fails_at_settings_with_a_hint() {
-    let (home, mut client) = flow_session("mode=ok&agent=1");
-    let (outcome, sent) = sends_during(|| nanobanana(&mut client, json!({"prompt": "um gato"})));
-    assert_eq!(error_kind(&outcome), "element_not_found");
-    let text = outcome.text();
-    assert!(
-        text.starts_with("elemento `settings` não encontrado no Flow"),
-        "{text}"
-    );
-    assert!(
-        text.contains("compositor do agente") && text.contains("nanobanana_status"),
-        "{text}"
-    );
-    assert!(sent.is_empty(), "nothing sent: {sent:?}");
-    drop(client);
-    assert_no_process_with(&flow_profile(&home));
 }

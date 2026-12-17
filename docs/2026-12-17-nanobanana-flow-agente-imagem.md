@@ -1,0 +1,225 @@
+# NanoBanana: geração no compositor do agente pelo comando direto `/image`, etapa 2: registro (2026-12-17)
+
+Continuação da [etapa 1](2026-12-16-nanobanana-flow-redesenhado.md). O dono delegou ("Continuar e decida voce oque e
+melhor") e o lead decidiu. Base `main` (`b03e579`, PR #16). Nenhuma geração real, teste `live_` ou `login` rodou nesta
+tarefa, e nada chegou ao Google Flow: só o fixture local ([ADR 0009](decisions/0009-risco-tos-aceito-uso-sob-demanda.md)).
+Ledger de gerações reais desta tarefa: nenhuma. A primeira chamada real depois desta mudança fica com o lead.
+
+## Objetivo
+
+Desde o redesenho de 2026-12-16 toda geração do NanoBanana falha em `settings`: o gatilho antigo está no DOM com
+`hidden` e o switch "Agente do Flow" sumiu. O caminho antigo desligava esse switch para que o prompt chegasse literal
+ao modelo de imagem. O substituto é o comando direto `/image` ("Generate an image directly"). Esta etapa gera nesse
+modo e, no `check_ui`, lê o sub-painel "Padrões de imagem".
+
+## Evidência (em palavras; sem captura, URL, ID de projeto ou conta)
+
+`nanobanana_status` com `check_ui` e `probe_commands`, binário do PR #16, 2026-12-17T00:27Z:
+- `ui`: `add_menu`, `agent_settings`, `composer` e `send` por css; `settings` e `agent_toggle` `missing`.
+- Diálogo do agente: `div[role=dialog].agent-settings-popover` com aria-label "Configurações do agente" e três seções
+  `h2.popover-heading`:
+  1. "Confirmar antes de gerar": `mat-button-toggle-group[role=radiogroup]` com `button[role=radio]` "Sempre"
+     (marcado; "O agente vai pedir confirmação antes de gerar mídia.") e "Nunca" ("… vai gerar mídia e gastar
+     créditos automaticamente.").
+  2. "Padrões": `button.image-defaults-row` ("Padrões de imagem", legenda "🍌 Nano Banana 3, 16:9, 2 saídas", ícone
+     `arrow_forward`, ou seja, navega para um sub-painel) e `button.video-defaults-row` ("Padrões de vídeo").
+  3. "Mode": `flow-radio-group[role=radiogroup][aria-label=Mode]` com `label.radio-option` "Padrão" (marcado) e "Deep
+     thinking".
+- Popup do `/`: `div[role=listbox].direct-command-options[aria-label=Comandos]` com `button[role=option]
+  .direct-command-option`, cada um com `.direct-command-option-command` e `.direct-command-option-hint`: `/image`
+  "Generate an image directly" (ativo), `/video` "Generate a video directly", `/animate` "Animate from start & end
+  frames". A sonda da etapa 1 lê o texto colado ("/imageGenerate an image directly"), porque os dois `span` não têm
+  espaço entre si.
+- A grade de mídia continua: os artefatos da falha de 2026-12-16T23:05Z têm 14 `flow-image-tile` com
+  `img[data-media-id]` e `.footer-title`, então o coletor de blocos atual serve. Os títulos são gerados pelo Flow, não
+  o prompt.
+- Nunca visto: o sub-painel "Padrões de imagem", como o editor mostra o `/image` escolhido e o que acontece depois do
+  envio (pedido de confirmação, conversa).
+
+## Decisão (lead, 2026-12-16)
+
+- No modo agente, gerar só pelo `/image`, com o prompt digitado literal.
+- "Confirmar antes de gerar" e "Mode" são preferências da conta: só lidos e informados.
+- Nunca clicar numa confirmação que o agente pedir: ela mostra que o agente, e não o comando direto, cuida do pedido, e
+  o prompt pode ter sido reescrito.
+- Markup desconhecido é lido ao vivo; o que não confere falha **antes do envio** (sem crédito gasto, sem reenvio).
+
+## Aceite
+
+1. **`check_ui` lê o sub-painel.** Com `agent_settings` visível, depois do diálogo (etapa 1): um clique na
+   `button.image-defaults-row` (navegação); título, controles (tag, role, nome ≤ 80, estados ARIA, disabled) e grupos
+   de escolha; até 6 abridores `aria-haspopup`, um por vez, lidos e fechados com Escape; sai com Escape (ou com o
+   voltar do painel) e fecha o diálogo; nada é escolhido. Saída `agent.image_defaults` (null sem a linha) e
+   `image_defaults.html` na pasta da checagem (mesmo teto de 200 KB). No modo agente, `options` sai do sub-painel
+   quando dá para mapear; senão `null` e `warn`.
+2. **Geração no modo agente** (`agent_settings` visível e gatilho antigo ausente ou escondido; com o gatilho visível
+   vale o caminho antigo): preparo de sempre; "Padrões de imagem" com modelo, proporção e quantidade (resolução e
+   raciocínio só se o painel tiver) e legenda conferida; `/image` por clique; prompt literal conferido com os chips;
+   envio; sem bloco e com pedido de confirmação na conversa, `no_image` sem clicar; transcrição e objeto `agent`.
+3. **Inalterado e aditivo:** o fixture antigo e os testes antigos verdes; sem dependência nova; schemas só por adição;
+   prefixos antigos iguais e o novo documentado.
+
+## Decisões de implementação
+
+- **D1. Código em `src/flow/agent/`** (`src/flow/` já tinha 7 arquivos; `generate.rs` 733 e `selectors.rs` 787
+  linhas): `mod.rs` (modo agente, diálogo, legenda), `defaults.rs` (puro: classificação dos grupos, escolha,
+  legenda, `options`), `panel.rs` (sub-painel no navegador), `command.rs` (`/image` e prompt), `conversation.rs`
+  (confirmação, mensagens, transcrição). `generate.rs` só escolhe o caminho e chama os passos; `selectors/agent.rs`
+  expõe os scripts do diálogo, perde a dica da etapa 1 e chama a leitura do sub-painel.
+- **D2. Modo agente** = `agent_settings` achado e `settings` não achado (o `settings` já exige elemento visível, então
+  o gatilho `hidden` conta como ausente). Decidido antes do passo `settings`.
+- **D3. Dimensão de um grupo pelas entradas**, porque o markup do sub-painel é desconhecido: algum "Nano Banana" =
+  modelo; todas `N:M` = proporção; todas `1k/2k/4k` = resolução; todas Baixo/Médio/Alto (ou Low/Medium/High) =
+  raciocínio; todas números (`x2`, `2`, `2 saídas`) = quantidade. Grupo sem dimensão nunca é clicado, então os
+  toggles de confirmação e o Mode ficam de fora mesmo se aparecerem no painel. Os grupos são os `[role=radiogroup]`
+  visíveis do diálogo e os menus dos abridores (até 6).
+- **D4. Ordem e clique só quando difere:** modelo primeiro (o modelo pode mudar os grupos, como no painel antigo, e
+  então o painel é relido), depois proporção, resolução, raciocínio e quantidade. Rádio: confere `aria-checked`.
+  Menu: reabre e confere a entrada marcada quando as entradas têm estado; a legenda cobre o resto.
+- **D5. Explícito × padrão.** `FlowOptions` ganha `resolution_explicit` e `reasoning_explicit`. Pedido explícito sem
+  o grupo no painel: `element_not_found`, ``elemento `resolution` não encontrado no Flow (Padrões de imagem não tem
+  resolução; oferece: modelo, proporção, quantidade)``, com o mesmo kind e prefixo que o caminho antigo dá quando o
+  controle não existe (`not_found` do `selectors.rs`). Padrão sem grupo: pulado e `null` no resultado
+  (`resolution`/`reasoning`). Entrada pedida fora do grupo: ``elemento `model_item`|`aspect_item`|… não encontrado no
+  Flow (… não está em Padrões de imagem; oferece: …)``. Clique que não pegou: `internal`, `o Flow não aceitou …`
+  (o prefixo do `not_applied` antigo).
+- **D6. Legenda.** Depois de sair do sub-painel lê a `.defaults-row-caption` (se o Escape fechou o diálogo todo,
+  reabre para ler), fecha o diálogo e exige, separando por vírgula, o rótulo do modelo, a proporção e a quantidade.
+  Divergência: `internal`, `o Flow não aceitou os padrões de imagem: a legenda mostra …; nada foi enviado`.
+- **D7. `/image`.** O `/` é tecla (como na sonda); o clique vai no `button[role=option]` do listbox cujo
+  `.direct-command-option-command` é exatamente `/image` (css, sem fallback ARIA). Confirma com o listbox fechado e
+  `/image` num elemento do cartão cujo texto inteiro é `/image` (chip) ou no começo do texto do editor. Falhas:
+  ``elemento `image_command` não encontrado no Flow (…); nada foi enviado``; Escape e editor limpo antes de devolver.
+- **D8. Prompt.** Mesmo caminho do antigo (clique no editor e `Input.insertText`), com `End` antes para o cursor ir
+  depois do chip. Confere o texto inteiro com espaços normalizados (o texto do chip pode vir colado ao do prompt no
+  `innerText`) e o número de chips de referência. Falhas com os kinds existentes (`composer_stuck`,
+  `attach_failed`).
+- **D9. Depois do envio.** O `wait_flow` de sempre; no modo agente, sem nenhum bloco (pendente ou pronto) depois de
+  3 s, cada volta lê a conversa: um botão visível "Gerar", "Generate", "Confirmar", "Confirm" ou "Continuar" dentro
+  de `flow-agent-conversation` ou `[role=log]` (não no compositor) dá `no_image` com o prefixo novo, sem clique.
+- **D10. Transcrição.** Toda chamada do modo agente que passou do prompt digitado (`sent_agent`) lê a conversa com
+  orçamento próprio de 5 s, fora do prazo da geração, e grava `agent_transcript.txt` em
+  `artifacts/<call_id>/` (`artifacts::save_call_text`: pasta 0700, arquivo 0600, ≤ 200 KB em fronteira UTF-8,
+  retenção de 50). O `dom.html` não tem redação além do corte; a transcrição tira as URLs `http(s)://` (o texto da
+  conversa pode citar o projeto). No erro, a pasta da transcrição vira o `artifacts_dir` quando a falha não gerou
+  outra (a captura de erro grava na mesma pasta). `agent.messages`: até 10, `{role, text ≤ 500}`, papel por
+  `data-message-author-role` ou classe (`user`, `agent`), senão `null`.
+- **D11. `check_ui`.** O `probe_agent` devolve também o `options` mapeado; o `inspect_flow` usa esse `options` só
+  quando o gatilho antigo falta. `agent.image_defaults` = `{title, caption, controls, groups: [{label, kind:
+  "radiogroup"|"menu", dimension, entries: [{text, checked, disabled}]}], left}`. `options` no modo agente =
+  `{model, models, aspect_ratio, aspect_ratios, counts, resolutions, reasoning_levels, groups, credits: null,
+  trigger: <legenda>}` (precisa dos grupos de modelo, proporção e quantidade; senão `null` e `warn`).
+- **D12. Fixture `agent=1`.** Diálogo e popup copiam a estrutura real (atributos enxutos). Inventados e marcados no
+  HTML: o sub-painel (`section.image-defaults-panel` com voltar, menus "Modelo" e "Proporção" e rádios "Saídas", sem
+  resolução nem raciocínio; Escape volta ao diálogo), o chip `span.direct-command-chip` no começo do editor, a
+  conversa e a resposta do agente. Clique proibido (toggles, Mode, "Gerar" da conversa) grava `window.__clicked` e
+  `forbidden` no `/__input`; escolha grava `choice`. `agent_confirm=1`: depois do envio o agente pede confirmação e
+  não gera. `agent_cmds=noimage`: o popup sem `/image`. O envio manda `command` no `/__sent`.
+- **D13. Teste removido:** `generation_on_the_agent_composer_fails_at_settings_with_a_hint` (etapa 1) cobria a dica
+  "a ponte ainda não gera nesse modo"; o contrato mudou (agora gera), e os testes novos em `tests/flow/agent/`
+  cobrem o caminho. O teste da sonda `/` passou a esperar o texto real do popup (`/imageGenerate an image directly`)
+  em vez do inventado da etapa 1; o comportamento da sonda não mudou.
+
+## Erros (kinds existentes; um prefixo novo)
+
+| Situação | `error_kind` | Prefixo |
+| --- | --- | --- |
+| Agente pediu confirmação | `no_image` | **`o agente do Flow pediu confirmação antes de gerar; o bridge não confirma`** (novo) |
+| Painel sem a dimensão pedida explicitamente | `element_not_found` | ``elemento `resolution`|`reasoning` não encontrado no Flow`` |
+| Entrada pedida ausente do grupo | `element_not_found` | ``elemento `model_item`|`aspect_item`|`count` não encontrado no Flow`` |
+| Linha, sub-painel ou diálogo ausente | `element_not_found` | ``elemento `image_defaults`|`image_defaults_panel`|`agent_settings_dialog` não encontrado no Flow`` |
+| `/image` ausente ou não aplicado | `element_not_found` | ``elemento `image_command` não encontrado no Flow`` |
+| Clique ou legenda não conferem | `internal` | `o Flow não aceitou …` |
+| Prompt ou chips não conferem | `composer_stuck` / `attach_failed` | os de sempre |
+
+## TDD
+
+Comando (Xvfb `:94`):
+
+```bash
+DISPLAY=:94 cargo test --locked --test flow -- --ignored --skip live_ --test-threads=1 agent:: check_ui_on_the_agent check_ui_reads_the_image_defaults probe_commands_reads
+```
+
+| Teste | Fixture | Cobre |
+| --- | --- | --- |
+| `status::check_ui_reads_the_image_defaults_sub_panel_without_choosing` | `mode=ok&agent=1` | aceite 1: sub-painel lido, 4 grupos, `options` mapeado, 4 cliques (botão, linha, 2 abridores), 4 Escapes, nenhum `choice`/`forbidden`, `image_defaults.html` |
+| `status::check_ui_on_the_agent_composer_reads_the_agent_dialog_without_choosing` | `mode=ok&agent=1` | etapa 1 com o diálogo real: headings, toggles lidos, nenhum menu, nenhum clique proibido |
+| `status::probe_commands_reads_the_slash_popup_and_leaves_the_editor_empty` | `mode=ok&agent=1` | popup real, 5 Escapes |
+| `agent::agent_mode_generates_through_the_image_command_with_the_prompt_literal` | `mode=ok&agent=1` | 2.1–2.7: NB 2.1, 9:16, 3 saídas, 1 referência; `command: "/image"`; prompt literal; 3 blocos; `resolution`/`reasoning` null; `agent` com transcrição 0600 e 2 mensagens; nada proibido; nunca Enter |
+| `agent::an_explicit_resolution_the_image_defaults_lack_fails_before_send` | `mode=ok&agent=1` | 2.2: `resolution: "2k"` → `element_not_found`, prefixo e oferta; nada enviado |
+| `agent::an_agent_that_asks_to_confirm_is_no_image_and_never_confirmed` | `…&agent_confirm=1` | 2.6/2.7: `no_image`, prefixo novo, um envio, nenhum clique no "Gerar", transcrição salva |
+| `agent::a_missing_image_command_fails_before_send` | `…&agent_cmds=noimage` | 2.3: `image_command`, nada enviado, nenhum outro comando |
+| `agent::the_legacy_composer_keeps_the_settings_path` | `mode=ok` | 3: sem `command`, `agent` null, resolução e raciocínio como antes |
+
+Unit: `src/flow/agent/{defaults,panel,command,conversation}.rs`, `artifacts::save_call_text`, o resultado com
+`agent` no schema (`src/mcp/flow.rs`) e os campos `*_explicit` em `options.rs`.
+
+**Vermelho** (código de `b03e579`, fixture e testes novos), `exit=101`:
+
+```
+agent::a_missing_image_command_fails_before_send ... FAILED
+  elemento `settings` não encontrado no Flow (estratégias tentadas: css, aria); o Flow abriu o compositor do agente (redesenho de 2026-12-16) e a ponte ainda não gera nesse modo: …
+agent::agent_mode_generates_through_the_image_command_with_the_prompt_literal ... FAILED   (mesma mensagem)
+agent::an_agent_that_asks_to_confirm_is_no_image_and_never_confirmed ... FAILED
+  left: "element_not_found"  right: "no_image"
+agent::an_explicit_resolution_the_image_defaults_lack_fails_before_send ... FAILED   (mesma mensagem de `settings`)
+status::check_ui_reads_the_image_defaults_sub_panel_without_choosing ... FAILED
+  left: Null  right: "Padrões de imagem"
+status::probe_commands_reads_the_slash_popup_and_leaves_the_editor_empty ... FAILED
+  (expectativa do teste com espaço entre comando e dica; corrigida para o texto real que a sonda lê)
+agent::the_legacy_composer_keeps_the_settings_path ... ok
+status::check_ui_on_the_agent_composer_reads_the_agent_dialog_without_choosing ... ok
+test result: FAILED. 2 passed; 6 failed; 0 ignored; 0 measured; 57 filtered out
+```
+
+**Verde** (com a mudança):
+
+- filtro acima: `8 passed; 0 failed`;
+- suíte inteira do Flow com Chrome (`--test flow -- --include-ignored --skip live_ --test-threads=1`):
+  `65 passed; 0 failed` (`exit=0`, 705 s);
+- contrato com Chrome (`--test contract -- --include-ignored --skip live_ --test-threads=1`): `44 passed; 0 failed`
+  (`exit=0`, 333 s);
+- `cargo test --locked` (unit e testes sem Chrome): unit `232 passed`, todos os binários `exit=0`;
+- `cargo fmt --all --check` limpo; `cargo clippy --locked --all-targets` (padrão, `--all-features`,
+  `--no-default-features`) `-- -D warnings` limpo;
+- cobertura: `scripts/gate.sh coverage` (só esse estágio), `exit=0`; números na seção seguinte.
+
+## Cobertura
+
+`scripts/gate.sh coverage` (só esse estágio, Xvfb `:94`), `exit=0`: todos os arquivos de `src/` ≥ 80%. Arquivos
+tocados: `flow/agent/mod.rs` 93,63%, `agent/defaults.rs` 100%, `agent/panel.rs` 91,63%, `agent/command.rs` 86,96%,
+`agent/conversation.rs` 94,29%, `flow/generate.rs` 90,79%, `flow/settings.rs` 95,47%, `flow/options.rs` 100%,
+`flow/selectors.rs` 95,48%, `flow/selectors/agent.rs` 87,36%, `flow/mod.rs` 97,92%, `mcp/flow.rs` 97,90%,
+`telemetry/artifacts.rs` 92,34%. A primeira rodada deu `agent/mod.rs` 64% (só os ramos de erro sem teste); os erros
+viraram `Stop::error` e `caption_mismatch`, com teste unitário. Rodado com o `TMPDIR` da sessão: com o `/tmp` direto,
+`chatgpt::options::tests::reference_images_reject_every_bad_input` (fora desta mudança) falha, porque
+`/tmp/.tmpX/../small.png` continua sob `/tmp`.
+
+## Arquivos
+
+`src/flow/agent/{mod,defaults,panel,command,conversation}.rs` (novos), `src/flow/mod.rs`, `src/flow/generate.rs`,
+`src/flow/settings.rs`, `src/flow/options.rs`, `src/flow/selectors.rs` (`pub(super) mod agent`),
+`src/flow/selectors/agent.rs`, `src/mcp/flow.rs`, `src/telemetry/artifacts.rs`, `tests/fixtures/fake-flow.html`,
+`tests/flow/agent/mod.rs` (novo), `tests/flow/main.rs`, `tests/flow/status.rs`, `docs/flow-element-map.md`,
+`docs/testing.md`, `docs/README.md`, `docs/product/prd.md`, `README.md`, `CHANGELOG.md`.
+
+## Riscos para a página real (o que a primeira chamada testa, nesta ordem)
+
+1. **O sub-painel.** A linha `button.image-defaults-row` abre um painel dentro do mesmo `role=dialog` (se abrir outro
+   diálogo, o `dialog_prelude` acha o mais novo; se navegar para fora do diálogo, falha `image_defaults_panel`).
+2. **Os grupos.** Modelo, proporção e quantidade aparecem como `[role=radiogroup]` ou como menu de um
+   `[aria-haspopup]`, com textos que a classificação reconhece (D3). Um seletor tipo `mat-select`/`role=combobox` sem
+   `aria-haspopup`, ou rótulos como "Duas saídas", fazem o grupo faltar: `element_not_found` antes do envio, com a
+   oferta listada para ajustar.
+3. **A saída do sub-painel** com Escape (ou o voltar) sem fechar o diálogo, e a legenda no formato visto ("🍌 Nano
+   Banana 3, 16:9, 2 saídas").
+4. **O `/image` escolhido:** o listbox fecha e o `/image` vira chip ou texto inicial. Se o Flow mostrar o comando de
+   outro jeito (por exemplo só um placeholder mudado), falha `image_command` antes do envio.
+5. **O prompt depois do chip:** `End` + `insertText` caem depois do comando, e o texto lido confere.
+6. **Depois do envio:** com "Confirmar antes de gerar" = "Sempre" na conta, o agente pode pedir confirmação mesmo no
+   `/image`; aí a chamada sai `no_image` (o lead decide se troca a preferência na mão). Se o pedido não usar os textos
+   da lista ou não ficar em `flow-agent-conversation`/`[role=log]`, a chamada espera o prazo e sai `timeout`/`no_image`
+   pelo caminho de sempre, ainda sem confirmar.
+7. **A transcrição:** a conversa real pode não estar em `flow-agent-conversation`/`[role=log]`; aí
+   `agent.transcript` sai `null` e `messages` vazio, sem afetar a geração.
+8. Pendência herdada: o `elements.json` dos artefatos do Flow segue com seletores do GPT.

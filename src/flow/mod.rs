@@ -1,7 +1,9 @@
 //! NanoBanana image generation through Google Flow (flow.google.com) on top of
-//! `browser::BrowserSession`: options, selectors, settings popover, references, the send and
-//! wait flow, and the tile-menu download. Map of the page: docs/flow-element-map.md.
+//! `browser::BrowserSession`: options, selectors, settings popover (or, in the agent composer,
+//! the image defaults and the `/image` command), references, the send and wait flow, and the
+//! tile-menu download. Map of the page: docs/flow-element-map.md.
 
+mod agent;
 mod download;
 mod generate;
 mod options;
@@ -14,6 +16,8 @@ use serde_json::Value;
 use std::time::Duration;
 use tokio::{sync::broadcast, time::timeout_at, time::Instant};
 
+#[cfg(test)]
+pub use agent::AgentReport;
 pub use generate::FlowGenerated;
 pub use options::{validate as validate_options, FlowOptions, RawFlowOptions};
 #[cfg(test)]

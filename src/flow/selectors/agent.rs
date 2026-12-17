@@ -1,10 +1,10 @@
-//! The agent composer of the redesigned Flow (seen 2026-12-16): its settings button, the read-only
+//! The agent composer of the redesigned Flow (seen 2026-12-16): its settings button and the read-only
 //! probe of the dialog that button opens and of the `/` command popup (`nanobanana_status` with
-//! `check_ui`), and the hint a generation adds when the old settings trigger is gone
-//! (docs/2026-12-16-nanobanana-flow-redesenhado.md). Only the button and the dialog's menu openers
-//! are clicked; no mode, switch, radio, option or entry is, and Escape closes everything.
+//! `check_ui`, docs/2026-12-16-nanobanana-flow-redesenhado.md). Only the button, the dialog's menu
+//! openers and the "Padrões de imagem" row (`flow::agent::panel`) are clicked; no mode, switch, radio,
+//! option or entry is, and Escape closes everything. The generation side lives in `flow::agent`.
 
-use super::{Target, COMPOSER_CSS};
+use super::{Find, Target, COMPOSER_CSS};
 use crate::browser::BrowserSession;
 use crate::telemetry::{
     artifacts,
@@ -19,12 +19,10 @@ use tracing::warn;
 pub(super) const AGENT_SETTINGS: &str = "agent_settings";
 /// Prefixes of the button's accessible name ("Agent settings, Standard").
 pub(super) const SETTINGS_NAMES: [&str; 2] = ["Agent settings", "Configurações do agente"];
-const SETTINGS_MISSING: &str = "elemento `settings` não encontrado no Flow";
-const HINT: &str = "; o Flow abriu o compositor do agente (redesenho de 2026-12-16) e a ponte ainda não gera nesse modo: rode `nanobanana_status` com `check_ui`";
-const CLICK_WAIT: Duration = Duration::from_secs(10);
+pub(in crate::flow) const CLICK_WAIT: Duration = Duration::from_secs(10);
 /// Waiting for the dialog, a menu or the popup to show, and for each to go after Escape.
-const OPEN_WAIT: Duration = Duration::from_secs(4);
-const GONE_WAIT: Duration = Duration::from_secs(2);
+pub(in crate::flow) const OPEN_WAIT: Duration = Duration::from_secs(4);
+pub(in crate::flow) const GONE_WAIT: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(100);
 const MAX_MENUS: usize = 4;
 const CLEAR_WAIT: Duration = Duration::from_secs(4);
@@ -37,7 +35,7 @@ pub(super) fn settings_css() -> String {
 /// `button` and `dialog`: what the button opened (its `aria-controls`, else a `role=dialog` newer
 /// than the `before` ones, else, while it is expanded, an overlay pane that is not a menu), and
 /// the helpers that name controls and find the menu openers.
-fn dialog_prelude(before: usize) -> String {
+pub(in crate::flow) fn dialog_prelude(before: usize) -> String {
     format!(
         r"const button = {button};
 const outside = (e) => visible(e) && !(button && e.contains(button));
@@ -53,10 +51,10 @@ const openers = (d) => [...d.querySelectorAll('[aria-haspopup]')].filter((e) => 
     )
 }
 
-const HTML_MAX: usize = 200 * 1024;
-const CONTROLS: &str = "button, input, select, textarea, a[href], [role=button], [role=radio], [role=switch], [role=checkbox], [role=tab], [role=option], [role=combobox], [role=slider], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]";
+pub(in crate::flow) const HTML_MAX: usize = 200 * 1024;
+pub(in crate::flow) const CONTROLS: &str = "button, input, select, textarea, a[href], [role=button], [role=radio], [role=switch], [role=checkbox], [role=tab], [role=option], [role=combobox], [role=slider], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]";
 
-fn button_script() -> String {
+pub(in crate::flow) fn button_script() -> String {
     format!(
         "{}\nreturn button ? {{ mode: short(text(button.querySelector('.agent-settings-label') || button), 80) || null, label: button.getAttribute('aria-label'), dialogs: dialogs.length }} : null;",
         dialog_prelude(0)
@@ -64,7 +62,7 @@ fn button_script() -> String {
 }
 
 /// The dialog's title, headings and every visible control with its state, plus its outerHTML.
-fn dialog_script(before: usize) -> String {
+pub(in crate::flow) fn dialog_script(before: usize) -> String {
     format!(
         r"{prelude}
 if (!dialog) return null;
@@ -80,7 +78,7 @@ return {{ title, headings, controls, openers: openers(dialog).length, html: dial
 }
 
 /// The `index`-th menu opener of the dialog.
-fn opener_css(index: usize, before: usize) -> String {
+pub(in crate::flow) fn opener_css(index: usize, before: usize) -> String {
     format!(
         "(() => {{ {}\nreturn dialog ? openers(dialog)[{index}] || null : null; }})()",
         dialog_prelude(before)
@@ -89,7 +87,7 @@ fn opener_css(index: usize, before: usize) -> String {
 
 /// The entries of the menu the `index`-th opener opened (outside the dialog), like
 /// `menu_entries`, with their checked state.
-fn menu_script(index: usize, before: usize) -> String {
+pub(in crate::flow) fn menu_script(index: usize, before: usize) -> String {
     format!(
         r"{}
 const opener = dialog ? openers(dialog)[{index}] || null : null;
@@ -130,23 +128,11 @@ return {{ kind: list.getAttribute('role') || list.tagName.toLowerCase(), html: p
     )
 }
 
-/// `error` plus the agent composer hint when it is the `settings` trigger that is missing and the
-/// agent settings button is on the page; kind and prefix stay.
-fn with_hint(mut error: FlowError, agent: bool) -> FlowError {
-    if agent
-        && error.kind == ErrorKind::ElementNotFound
-        && error.message.starts_with(SETTINGS_MISSING)
-    {
-        error.message.push_str(HINT);
-    }
-    error
-}
-
 #[derive(Debug, Deserialize)]
-struct Button {
-    mode: Option<String>,
+pub(in crate::flow) struct Button {
+    pub mode: Option<String>,
     label: Option<String>,
-    dialogs: usize,
+    pub dialogs: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -159,16 +145,16 @@ struct Dialog {
 }
 
 #[derive(Debug, Deserialize)]
-struct Menu {
+pub(in crate::flow) struct Menu {
     dialog: bool,
-    opener: Option<String>,
+    pub opener: Option<String>,
     expanded: Option<String>,
-    entries: Vec<Value>,
-    html: String,
+    pub entries: Vec<Value>,
+    pub html: String,
 }
 
 impl Menu {
-    fn open(&self) -> bool {
+    pub(in crate::flow) fn open(&self) -> bool {
         !self.entries.is_empty() || self.expanded.as_deref() == Some("true")
     }
 }
@@ -182,7 +168,7 @@ struct Popup {
 
 impl BrowserSession {
     /// Evaluates `body` until `done` holds or `wait` passes; returns the last reading.
-    async fn poll_until<T: for<'de> Deserialize<'de>>(
+    pub(in crate::flow) async fn poll_until<T: for<'de> Deserialize<'de>>(
         &self,
         body: &str,
         wait: Duration,
@@ -198,26 +184,18 @@ impl BrowserSession {
         }
     }
 
-    /// A generation's settings error, with the hint when the agent composer is on the page.
-    pub(in crate::flow) async fn agent_hint(&self, error: FlowError) -> FlowError {
-        let agent = self
-            .flow_find(&Target::AgentSettings.find(), false)
-            .await
-            .is_ok_and(|found| found.is_some());
-        with_hint(error, agent)
-    }
-
     /// Read-only probe of the agent composer: the dialog of its settings button (title,
-    /// controls, up to `MAX_MENUS` menus), then with `commands` the `/` popup. `closed` = the
-    /// dialog went with Escape (else the caller closes the browser). The HTML read goes to a
-    /// per-check artifacts directory under `state_dir`.
+    /// controls, up to `MAX_MENUS` menus, the "Padrões de imagem" sub-panel), then with
+    /// `commands` the `/` popup. `closed` = the dialog went with Escape (else the caller closes
+    /// the browser). The HTML read goes to a per-check artifacts directory under `state_dir`.
+    /// Also returns `options` mapped from the sub-panel (null when it cannot be mapped).
     pub(in crate::flow) async fn probe_agent(
         &self,
         commands: bool,
         state_dir: Option<&Path>,
-    ) -> Result<Value, FlowError> {
+    ) -> Result<(Value, Value), FlowError> {
         let Some(button) = self.flow_eval::<Option<Button>>(&button_script()).await? else {
-            return Ok(Value::Null);
+            return Ok((Value::Null, Value::Null));
         };
         let before = button.dialogs;
         self.flow_click(&Target::AgentSettings.find(), CLICK_WAIT)
@@ -239,6 +217,10 @@ impl BrowserSession {
                 }
             }
         }
+        let defaults = match dialog {
+            Some(_) => self.probe_image_defaults(before).await?,
+            None => None,
+        };
         let closed = self.close_agent_dialog(before).await?;
         let popup = match (commands, closed) {
             (false, _) => None,
@@ -257,31 +239,42 @@ impl BrowserSession {
                 dir,
                 &[
                     ("agent_settings.html", &html.join("\n")),
+                    (
+                        "image_defaults.html",
+                        defaults.as_ref().map_or("", |d| d.html.as_str()),
+                    ),
                     ("commands.html", commands_html.unwrap_or_default()),
                 ],
             )
         });
         let found = popup.as_ref().map(|p| p.as_ref());
-        Ok(json!({
+        let options = defaults.as_ref().map_or(Value::Null, |d| d.options.clone());
+        let agent = json!({
             "mode": button.mode, "label": button.label, "dialog": dialog.is_some(),
             "title": dialog.as_ref().and_then(|d| d.title.clone()),
             "headings": dialog.as_ref().map_or(&[][..], |d| &d.headings),
             "controls": dialog.as_ref().map_or(&[][..], |d| &d.controls),
             "menus": menus, "closed": closed,
+            "image_defaults": defaults.map(|d| d.output),
             "commands": found.map(|p| p.map_or(&[][..], |p| &p.entries)),
             "commands_popup": found.flatten().map(|p| &p.kind),
             "artifacts_dir": artifacts_dir,
-        }))
+        });
+        Ok((agent, options))
     }
 
     /// Opens the `index`-th menu of the dialog, reads it and closes it with Escape (only when
     /// something opened). Also returns whether the dialog is still open.
-    async fn agent_menu(&self, index: usize, before: usize) -> Result<(Menu, bool), FlowError> {
+    pub(in crate::flow) async fn agent_menu(
+        &self,
+        index: usize,
+        before: usize,
+    ) -> Result<(Menu, bool), FlowError> {
         let script = menu_script(index, before);
         let opener: Menu = self.flow_eval(&script).await?;
         let name = opener.opener.unwrap_or_default();
         let names = [name.as_str()];
-        let find = super::Find {
+        let find = Find {
             name: "agent_menu",
             css: opener_css(index, before),
             role: "button",
@@ -302,7 +295,10 @@ impl BrowserSession {
 
     /// Escape, then up to `GONE_WAIT` for the dialog to go (`aria-expanded="false"` or no
     /// dialog). `false` when it stays: it is never clicked closed.
-    async fn close_agent_dialog(&self, before: usize) -> Result<bool, FlowError> {
+    pub(in crate::flow) async fn close_agent_dialog(
+        &self,
+        before: usize,
+    ) -> Result<bool, FlowError> {
         let script = dialog_script(before);
         if self.flow_eval::<Option<Value>>(&script).await?.is_none() {
             return Ok(true);
@@ -326,15 +322,7 @@ impl BrowserSession {
         }
         let chips = self.grid_state().await?.chips;
         let before: usize = self.flow_eval(&popup_count_script()).await?;
-        self.flow_click(&composer, CLICK_WAIT).await?;
-        let cdp = self.cdp()?;
-        for kind in ["keyDown", "keyUp"] {
-            cdp.call(
-                "Input.dispatchKeyEvent",
-                json!({"type": kind, "key": "/", "code": "Slash", "text": if kind == "keyDown" { "/" } else { "" }, "windowsVirtualKeyCode": 191}),
-            )
-            .await?;
-        }
+        self.type_slash().await?;
         let script = popup_script(before);
         let popup: Option<Popup> = self.poll_until(&script, OPEN_WAIT, Option::is_some).await?;
         if popup.is_some() {
@@ -348,6 +336,21 @@ impl BrowserSession {
             self.erase_slash().await?;
         }
         Ok(Some(popup))
+    }
+
+    /// A click into the agent editor, then one `/` key (it opens the command popup).
+    pub(in crate::flow) async fn type_slash(&self) -> Result<(), FlowError> {
+        self.flow_click(&Target::Composer.find(), CLICK_WAIT)
+            .await?;
+        let cdp = self.cdp()?;
+        for kind in ["keyDown", "keyUp"] {
+            cdp.call(
+                "Input.dispatchKeyEvent",
+                json!({"type": kind, "key": "/", "code": "Slash", "text": if kind == "keyDown" { "/" } else { "" }, "windowsVirtualKeyCode": 191}),
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     /// One Backspace for the typed `/`, then the editor must read empty.
@@ -420,31 +423,6 @@ mod tests {
         let popup = popup_script(3);
         assert!(popup.contains("all.length > 3") && popup.contains("items.slice(0, 40)"));
         assert!(popup.contains("aria-owns"));
-    }
-
-    #[test]
-    fn the_hint_follows_only_the_missing_settings_trigger() {
-        let missing = || {
-            FlowError::new(
-                ErrorKind::ElementNotFound,
-                "elemento `settings` não encontrado no Flow (estratégias tentadas: css, aria)",
-            )
-        };
-        let hinted = with_hint(missing(), true);
-        assert_eq!(hinted.kind, ErrorKind::ElementNotFound);
-        assert!(hinted.message.starts_with(SETTINGS_MISSING));
-        assert!(hinted.message.ends_with(HINT), "{}", hinted.message);
-        assert_eq!(with_hint(missing(), false).message, missing().message);
-        let other = FlowError::new(
-            ErrorKind::ElementNotFound,
-            "elemento `send` não encontrado no Flow",
-        );
-        assert!(!with_hint(other, true).message.contains(HINT));
-        let covered = FlowError::new(
-            ErrorKind::ElementNotFound,
-            "elemento `settings` coberto ou em animação no Flow",
-        );
-        assert!(!with_hint(covered, true).message.contains(HINT));
     }
 
     #[test]

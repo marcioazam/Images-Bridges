@@ -41,6 +41,16 @@ textos de erro com prefixo estável), os subcomandos e as variáveis `AZAM_IMAGE
   até 4 menus, `artifacts_dir` com `agent_settings.html`). A entrada nova `probe_commands` (só com `check_ui`) digita
   um `/`, lê os comandos sugeridos (`agent.commands`, `commands.html`) e o apaga. Uma geração nesse modo segue
   falhando em `settings`, com o mesmo `error_kind` e prefixo e uma dica para rodar o `check_ui`.
+- NanoBanana: geração no compositor do agente do Google Flow pelo comando direto `/image`, etapa 2
+  ([registro](docs/2026-12-17-nanobanana-flow-agente-imagem.md)). Com o botão `agent_settings` na tela e o gatilho
+  antigo escondido, a chamada ajusta modelo, proporção e quantidade em "Padrões de imagem" (resolução e raciocínio só
+  se o painel tiver), confere a legenda, escolhe `/image` por clique, digita o prompt literal e envia uma vez.
+  "Confirmar antes de gerar" e "Mode" só são lidos. Campos aditivos: `agent` no resultado de
+  `generate_image_nanobanana` (`mode`, `confirm`, `command`, `transcript`, `messages`) e `agent.image_defaults` em
+  `nanobanana_status`, cujo `options` passa a vir desse sub-painel (com `counts`, `resolutions`, `reasoning_levels`).
+  Prefixo novo, `error_kind` `no_image`: `o agente do Flow pediu confirmação antes de gerar; o bridge não confirma`.
+  A transcrição vai para `agent_transcript.txt` na pasta de artefatos da chamada. A dica de "a ponte ainda não gera
+  nesse modo" saiu.
 
 ### Changed
 

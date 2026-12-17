@@ -232,10 +232,50 @@ pub fn save_check(state_dir: &Path, files: &[(&str, &str)]) -> Option<PathBuf> {
     Some(dir)
 }
 
+/// Saves one text file of a call (the agent transcript) under `$STATE/artifacts/<call_id>/`, next to
+/// what `capture` saves: dir 0700, file 0600, at most `OVERLAYS_MAX_BYTES` (200 KB), retention
+/// `KEEP`. `None` (nothing written) for empty text or a bad call id. Never fails the call.
+pub fn save_call_text(state_dir: &Path, call_id: &str, name: &str, text: &str) -> Option<PathBuf> {
+    if !valid_call_id(call_id) || text.is_empty() {
+        return None;
+    }
+    let root = state_dir.join("artifacts");
+    let dir = root.join(call_id);
+    if let Err(error) = private_dir(&root).and_then(|()| private_dir(&dir)) {
+        warn!(%error, "could not create the artifact directory");
+        return None;
+    }
+    let path = dir.join(name);
+    let saved = write_private(&path, truncate_utf8(text, OVERLAYS_MAX_BYTES).as_bytes());
+    prune(&root, KEEP);
+    match saved {
+        Ok(()) => Some(path),
+        Err(error) => {
+            warn!(%error, name, "could not write a call artifact");
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn call_text_is_private_bounded_and_skips_empty_or_bad_ids() {
+        let state = tempfile::tempdir().unwrap();
+        assert!(save_call_text(state.path(), "id1", "t.txt", "").is_none());
+        assert!(save_call_text(state.path(), "../x", "t.txt", "a").is_none());
+        let big = "é".repeat(OVERLAYS_MAX_BYTES);
+        let path = save_call_text(state.path(), "id1", "t.txt", &big).unwrap();
+        assert_eq!(path, state.path().join("artifacts/id1/t.txt"));
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(path.parent().unwrap()), 0o700);
+        assert!(fs::metadata(&path).unwrap().len() <= OVERLAYS_MAX_BYTES as u64);
+        assert!(fs::read_to_string(&path).is_ok(), "valid UTF-8");
+    }
 
     fn at(secs: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(secs)

@@ -30,6 +30,7 @@ Não são movidos nem editados retrocativamente: são citados em `src/chatgpt/se
 | [2026-12-16-nanobanana-tour-do-flow.md](2026-12-16-nanobanana-tour-do-flow.md) | NanoBanana: o tour de boas-vindas do Flow tomava o ponteiro da página inteira (`element_not_found` "coberto"); agora é pulado (`tour_skip`) |
 | [2026-12-16-nanobanana-modal-do-flow.md](2026-12-16-nanobanana-modal-do-flow.md) | NanoBanana: o modal de anúncio "A more powerful Flow" bloqueava toda chamada (`add_menu` "coberto"); agora é fechado só com Escape (`modal_dismiss`), e os artefatos ganham `overlays.html` |
 | [2026-12-16-nanobanana-flow-redesenhado.md](2026-12-16-nanobanana-flow-redesenhado.md) | NanoBanana: o Flow trocou o compositor pelo do agente (`settings` sumiu); etapa 1, só leitura: `check_ui` não aborta, lê o diálogo do agente (`agent`, `probe_commands`) e a geração ganha uma dica |
+| [2026-12-17-nanobanana-flow-agente-imagem.md](2026-12-17-nanobanana-flow-agente-imagem.md) | NanoBanana, etapa 2: geração no compositor do agente pelo comando direto `/image` ("Padrões de imagem", prompt literal, sem confirmar pelo agente, transcrição); `check_ui` lê o sub-painel |
 
 ## Evidência
 
