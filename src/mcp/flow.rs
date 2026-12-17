@@ -128,10 +128,15 @@ pub struct NanoBananaOutput {
     pub titles: Vec<Option<String>>,
     pub duration_ms: u64,
     pub images: Vec<ImageOutput>,
-    /// Agent composer only (Flow redesign): `mode`, `confirm` ("Sempre"/"Nunca", read, never changed),
-    /// `command` ("/image"), `transcript` (path of agent_transcript.txt or null) and `messages` (last ≤10,
-    /// `{role: "user"|"agent"|null, text}`); null on the legacy composer.
+    /// Agent composer only (Flow redesign): `mode` (the agent button's label), `confirm` (always null since
+    /// stage 2c: a generation no longer opens the agent dialog), `command` ("/image"), `transcript` (path of
+    /// agent_transcript.txt or null) and `messages` (last ≤10, `{role: "user"|"agent"|null, text}`); null on the
+    /// legacy composer.
     pub agent: Option<Value>,
+    /// pt-BR, only when what Flow delivered differs from the request: fewer or more images than `count`, or an
+    /// image off `aspect_ratio` by more than 3%. The images are kept.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -145,7 +150,7 @@ pub struct NanoBananaStatusArgs {
     )]
     pub probe_commands: Option<bool>,
     #[schemars(
-        description = "Só com check_ui: true e probe_commands: true. Depois da leitura do `/`, clica uma vez no comando /image do mesmo popup, lê o compositor em ~0,3 s, 1,5 s e 4 s (agent.image_command: clicked, states, took, cleared; image_command.html) e limpa com Escape e o apagar de sempre (o chip que sobrar sai pelo próprio botão de remover ou um Backspace); nunca Enter, nunca outro texto além do `/`, nunca outro comando, nunca envia. Padrão false."
+        description = "Só com check_ui: true e probe_commands: true. Depois da leitura do `/`, clica uma vez no comando /image do mesmo popup, lê o compositor em ~0,3 s, 1,5 s e 4 s e, com o chip no lugar, abre o gatilho de configurações que ele mostra e lê o popover sem escolher nada (agent.image_command: clicked, states, took, settings {caption, opened, options, closed}, cleared, trigger_hidden_after; image_command.html, direct_settings.html) e limpa com Escape e o apagar de sempre (o chip que sobrar sai pelo próprio botão de remover ou um Backspace); nunca Enter, nunca outro texto além do `/`, nunca outro comando, nunca envia. Padrão false."
     )]
     pub probe_image_command: Option<bool>,
 }
@@ -193,17 +198,8 @@ fn success_result(
             .clone()
             .unwrap_or_else(|| options.model.label().to_owned()),
         aspect_ratio: options.aspect_ratio.to_owned(),
-        // Agent mode: what "Padrões de imagem" set (null = it has no such control).
-        resolution: generated
-            .agent
-            .as_ref()
-            .map_or(options.resolution, |agent| agent.resolution)
-            .map(str::to_owned),
-        reasoning: generated
-            .agent
-            .as_ref()
-            .map_or(options.reasoning, |agent| agent.reasoning)
-            .map(|effort| effort.id().to_owned()),
+        resolution: options.resolution.map(str::to_owned),
+        reasoning: options.reasoning.map(|effort| effort.id().to_owned()),
         count: options.count,
         download: options.download.id().to_owned(),
         credits: generated.settings.credits.clone(),
@@ -212,6 +208,7 @@ fn success_result(
         duration_ms,
         images: generated.images.iter().map(ImageOutput::of).collect(),
         agent: generated.agent.as_ref().map(|agent| agent.output.clone()),
+        warnings: generated.warnings.clone(),
     };
     image_result(summary_text(generated), &generated.images, output)
 }
@@ -296,7 +293,7 @@ impl Bridge {
 #[tool_router(router = flow_router, vis = "pub(super)")]
 impl Bridge {
     #[tool(
-        description = "Gera imagem com o NanoBanana (Gemini Image) pelo Google Flow num Chrome dedicado logado: escolhe modelo, proporção, resolução, raciocínio e quantidade, envia referências, baixa o original ou o upscale 2k/4k e devolve path + imagem (structuredContent: call_id, project_url, model, aspect_ratio, resolution, reasoning, count, download, credits, media_ids, titles, duration_ms, images, agent). No compositor do agente do Flow usa o comando direto /image com o prompt literal, ajusta \"Padrões de imagem\" e nunca confirma pelo agente (agent: mode, confirm, command, transcript, messages). ~20–60 s; uma chamada por pedido (count gera até 4 variações), sem loops.",
+        description = "Gera imagem com o NanoBanana (Gemini Image) pelo Google Flow num Chrome dedicado logado: escolhe modelo, proporção, resolução, raciocínio e quantidade, envia referências, baixa o original ou o upscale 2k/4k e devolve path + imagem (structuredContent: call_id, project_url, model, aspect_ratio, resolution, reasoning, count, download, credits, media_ids, titles, duration_ms, images, agent; warnings só quando o Flow entrega outra quantidade ou proporção, ±3%, sem descartar imagens). No compositor do agente do Flow usa o comando direto /image com o prompt literal, ajusta as opções no gatilho de configurações que o chip do /image mostra (não escreve \"Padrões de imagem\") e nunca confirma pelo agente (agent: mode, confirm null, command, transcript, messages). ~20–60 s; uma chamada por pedido (count gera até 4 variações), sem loops.",
         output_schema = schema_for_output::<NanoBananaOutput>()
     )]
     async fn generate_image_nanobanana(
@@ -325,6 +322,7 @@ impl Bridge {
             .await;
         match result {
             Ok((generated, options)) => {
+                guard.warn(&generated.warnings);
                 guard.finish(None, generated.images.len());
                 span.record("outcome", "ok");
                 success_result(&generated, &options, &call_id, super::elapsed_ms(started))
@@ -447,25 +445,32 @@ mod tests {
             }))
             .unwrap(),
             agent: None,
+            warnings: vec![],
         }
     }
 
     #[test]
-    fn agent_mode_reports_what_the_image_defaults_set() {
+    fn agent_mode_reports_the_direct_settings_and_the_warnings() {
+        // Stage 2c: the options are set in the `/image` popover like the legacy one, so resolution and reasoning
+        // are the requested ones (stage 2 reported what "Padrões de imagem" set, null when it lacked them).
         let options = validate_options(&RawFlowOptions::default(), &[]).unwrap();
         let mut generated = generated();
         generated.agent = Some(crate::flow::AgentReport {
-            resolution: None,
-            reasoning: None,
             transcript: None,
-            output: serde_json::json!({"mode": "Padrão", "confirm": "Sempre", "command": "/image", "transcript": null, "messages": []}),
+            output: serde_json::json!({"mode": "Padrão", "confirm": null, "command": "/image", "transcript": null, "messages": []}),
         });
+        generated.warnings = vec!["o Flow entregou 2 de 1 imagens pedidas".into()];
         let structured = success_result(&generated, &options, "c1", 1)
             .structured_content
             .unwrap();
-        assert!(structured["resolution"].is_null(), "{structured}");
-        assert!(structured["reasoning"].is_null());
+        assert_eq!(structured["resolution"], "2k", "{structured}");
+        assert_eq!(structured["reasoning"], "high");
         assert_eq!(structured["agent"]["command"], "/image");
+        assert!(structured["agent"]["confirm"].is_null());
+        assert_eq!(
+            structured["warnings"][0],
+            "o Flow entregou 2 de 1 imagens pedidas"
+        );
         assert_matches_schema(&structured, &output_schema_of::<NanoBananaOutput>(), "$");
     }
 
@@ -482,6 +487,7 @@ mod tests {
         assert!(structured["titles"][1].is_null());
         assert_eq!(structured["images"][0]["copy_path"], "/tmp/dest/robo.jpg");
         assert!(structured["agent"].is_null());
+        assert!(structured.get("warnings").is_none(), "absent when none");
         assert_matches_schema(&structured, &output_schema_of::<NanoBananaOutput>(), "$");
         let text = result.content[0].as_text().unwrap().text.clone();
         assert!(

@@ -1,15 +1,17 @@
 //! The opt-in `check_ui` probe of the chosen `/image` command (`nanobanana_status` with `probe_image_command`,
 //! docs/2026-12-17-nanobanana-flow-agente-imagem.md, stage 2b): with the `/` popup of `probe_commands` still open,
 //! one click on `/image` (the generation's finder), the prompt box read at about 0.3, 1.5 and 4 s with the
-//! generation's detection, then Escape, the clear path and, when a command chip or pill is left, its own remove
-//! control (else one Backspace in the empty editor). Never Enter, never text beyond that single `/`, never another
-//! command, never a send.
+//! generation's detection; once it took (stage 2c), the settings trigger it shows: its caption, one click to open
+//! its popover, the legacy `check_ui` read (menus opened and read, nothing selected) and its HTML, then the legacy
+//! close and its check; then Escape, the clear path and, when a command chip is left, its own remove control (else
+//! one Backspace in the empty editor), and whether the trigger hid again. Never Enter, never text beyond that single
+//! `/`, never another command, never a send.
 
 use super::command::COMMAND;
 use super::composer::{detect_script, remove_find, state_script, Commands, State};
 use crate::browser::BrowserSession;
 use crate::flow::selectors::{
-    agent::{CLICK_WAIT, GONE_WAIT},
+    agent::{CLICK_WAIT, GONE_WAIT, HTML_MAX},
     Target,
 };
 use crate::telemetry::error::FlowError;
@@ -45,11 +47,26 @@ impl SlashProbe {
     }
 }
 
-/// `agent.image_command` (`{clicked, states, took, cleared}`) and image_command.html (the box at the last read).
+/// The settings trigger's caption (its label with the icon ligature, as the page shows it); null when hidden.
+const TRIGGER_CAPTION: &str = r#"const t = firstVisible('button.settings-trigger-button, button[aria-label="Gatilho de configurações"], button[aria-label="Settings trigger"]');
+return t ? norm((t.querySelector('.mdc-button__label') || t).textContent) : null;"#;
+
+/// The open settings popover's HTML (its overlay pane), URLs removed; empty when none shows.
+fn popover_script() -> String {
+    format!(
+        r#"const anchor = firstVisible('flow-toggles') || firstVisible('button[aria-label="Selecionar família de modelos"], button[aria-label="Select model family"], button.aspect-ratio-menu-trigger');
+const pane = anchor ? (anchor.closest('.cdk-overlay-pane, [role=dialog]') || anchor.parentElement) : null;
+return pane ? pane.outerHTML.replace(/\bhttps?:\/\/[^\s"'<>]+/gi, '').slice(0, {HTML_MAX}) : '';"#
+    )
+}
+
+/// `agent.image_command` (`{clicked, states, took, settings, cleared, trigger_hidden_after}`), image_command.html
+/// (the box at the last read) and direct_settings.html (the popover the chip's trigger opened).
 pub(in crate::flow) struct ImageProbe {
     pub clicked: bool,
     pub output: Value,
     pub html: String,
+    pub settings_html: String,
 }
 
 impl ImageProbe {
@@ -59,6 +76,7 @@ impl ImageProbe {
             clicked: false,
             output: json!({"clicked": false, "states": [], "took": false, "cleared": true}),
             html: String::new(),
+            settings_html: String::new(),
         }
     }
 }
@@ -101,6 +119,12 @@ impl BrowserSession {
             last = state;
         }
         let html = last.map(|state| state.html).unwrap_or_default();
+        let (settings, settings_html) = if took {
+            let (settings, html) = self.probe_direct_settings().await?;
+            (Some(settings), html)
+        } else {
+            (None, String::new())
+        };
         let cleared = match self.clean_up_command(&before, chips).await {
             Ok(cleared) => cleared,
             Err(error) => {
@@ -108,11 +132,45 @@ impl BrowserSession {
                 false
             }
         };
+        let hidden = self
+            .flow_find(&Target::Settings.find(), false)
+            .await?
+            .is_none();
         Ok(ImageProbe {
             clicked: true,
-            output: json!({"clicked": true, "states": states, "took": took, "cleared": cleared}),
+            output: json!({
+                "clicked": true, "states": states, "took": took, "settings": settings,
+                "cleared": cleared, "trigger_hidden_after": hidden,
+            }),
             html,
+            settings_html,
         })
+    }
+
+    /// With the chip on: `{caption, opened, options, closed}` of the trigger it shows (a missing trigger: nothing
+    /// opened, `closed` true) and the popover's HTML. One navigation click opens it; nothing is selected.
+    async fn probe_direct_settings(&self) -> Result<(Value, String), FlowError> {
+        if !self.direct_trigger().await? {
+            warn!("no settings trigger beside the /image chip");
+            let none = json!({"caption": null, "opened": false, "options": null, "closed": true});
+            return Ok((none, String::new()));
+        }
+        let caption: Option<String> = self.flow_eval(TRIGGER_CAPTION).await?;
+        let opened = self.open_settings().await.is_ok();
+        let options = if opened {
+            self.read_settings().await?
+        } else {
+            Value::Null
+        };
+        let html: String = self.flow_eval(&popover_script()).await?;
+        self.close_settings().await;
+        let closed = !self.settings_state().await?.open;
+        if !closed {
+            warn!("the /image settings popover stayed open");
+        }
+        let settings =
+            json!({"caption": caption, "opened": opened, "options": options, "closed": closed});
+        Ok((settings, html))
     }
 
     /// Escape, the clear path (one Backspace instead when reference chips are attached), then the chip or pill
@@ -151,7 +209,7 @@ mod tests {
         assert_eq!(SlashProbe::of(true, false), SlashProbe::Commands);
         assert_eq!(SlashProbe::of(true, true), SlashProbe::ImageCommand);
         let skipped = ImageProbe::not_clicked();
-        assert!(!skipped.clicked && skipped.html.is_empty());
+        assert!(!skipped.clicked && skipped.html.is_empty() && skipped.settings_html.is_empty());
         assert_eq!(
             skipped.output,
             json!({"clicked": false, "states": [], "took": false, "cleared": true})
@@ -161,5 +219,13 @@ mod tests {
             read_json(Duration::from_millis(300), None),
             json!({"at_ms": 300, "box": false})
         );
+        let popover = popover_script();
+        assert!(popover.contains(".closest('.cdk-overlay-pane, [role=dialog]')"));
+        assert!(popover.contains(r#"replace(/\bhttps?:\/\/[^\s"'<>]+/gi, '')"#));
+        for script in [popover.as_str(), TRIGGER_CAPTION] {
+            for forbidden in [".click(", "dispatchEvent", ".focus("] {
+                assert!(!script.contains(forbidden), "{forbidden}");
+            }
+        }
     }
 }

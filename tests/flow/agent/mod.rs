@@ -1,6 +1,7 @@
-//! Stage 2 of the agent composer (docs/2026-12-17-nanobanana-flow-agente-imagem.md): a generation in agent mode
-//! sets "Padrões de imagem", chooses the direct `/image` command, types the prompt literally and never confirms
-//! for the agent; everything that does not match fails before the send. Chrome + Xvfb, `agent=1` of the fixture.
+//! Stages 2 and 2c of the agent composer (docs/2026-12-17-nanobanana-flow-agente-imagem.md): a generation in agent
+//! mode chooses the direct `/image` command, sets its options through the trigger the command shows (never
+//! "Padrões de imagem"), types the prompt literally and never confirms for the agent; everything that does not match
+//! fails before the send. Chrome + Xvfb, `agent=1` of the fixture (the real chip, `cmd=chip`, by default).
 
 use crate::common::*;
 use crate::{
@@ -12,6 +13,7 @@ use serial_test::serial;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 mod command;
+mod direct;
 
 const PROMPT: &str = "um farol na neblina,   ao amanhecer: \"luz âmbar\"";
 
@@ -20,7 +22,7 @@ fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
-/// Targets of the fixture's `choice` records (selections in the sub-panel and the `/` popup).
+/// Targets of the fixture's `choice` records (selections in the settings popover, the sub-panel and the `/` popup).
 fn choices(records: &[Value]) -> Vec<String> {
     of_kind(records, "choice")
         .iter()
@@ -77,7 +79,8 @@ fn agent_mode_generates_through_the_image_command_with_the_prompt_literal() {
     assert_eq!(structured["images"].as_array().unwrap().len(), 3);
     let agent = &structured["agent"];
     assert_eq!(agent["mode"], "Padrão", "{agent}");
-    assert_eq!(agent["confirm"], "Sempre");
+    // Stage 2c: the agent dialog is no longer opened by a generation, so its confirm toggle is not read.
+    assert!(agent["confirm"].is_null(), "{agent}");
     assert_eq!(agent["command"], "/image");
     let transcript = Path::new(agent["transcript"].as_str().expect("transcript"));
     assert!(transcript.ends_with("agent_transcript.txt"), "{agent}");
@@ -123,23 +126,23 @@ fn agent_mode_generates_through_the_image_command_with_the_prompt_literal() {
 #[test]
 #[ignore = "requer Chrome + Xvfb (DISPLAY)"]
 #[serial]
-fn an_explicit_resolution_is_set_in_the_real_image_defaults() {
-    // Stage 2 expected this to fail before send (the invented sub-panel had no resolution); the real one
-    // (check_ui, 2026-12-17T03:12Z) offers 1k and 2k. The "not offered" message stays a unit test of `panel`.
+fn an_explicit_resolution_is_set_in_the_direct_settings() {
+    // Stage 2c: the options go through the `/image` trigger, whose popover the fixture starts at 1k (the first real
+    // `/image` image came at about 1k), so the explicit value that must be clicked there is 2k.
     let (home, mut client) = flow_session("mode=ok&agent=1");
     let ((outcome, sent), records) = inputs_during(|| {
         sends_during(|| {
             nanobanana(
                 &mut client,
-                json!({"prompt": "um gato", "resolution": "1k"}),
+                json!({"prompt": "um gato", "resolution": "2k"}),
             )
         })
     });
     assert!(!outcome.is_error(), "{}", outcome.text());
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(sent[0]["res"], "1k", "{sent:?}");
-    assert_eq!(outcome.result["structuredContent"]["resolution"], "1k");
-    assert!(choices(&records).iter().any(|target| target == "1k"));
+    assert_eq!(sent[0]["res"], "2k", "{sent:?}");
+    assert_eq!(outcome.result["structuredContent"]["resolution"], "2k");
+    assert!(choices(&records).iter().any(|target| target == "2k"));
     assert!(of_kind(&records, "forbidden").is_empty(), "{records:?}");
     drop(client);
     assert_no_process_with(&flow_profile(&home));

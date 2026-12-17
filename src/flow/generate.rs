@@ -1,6 +1,6 @@
 //! The NanoBanana flow: project page → login check → agent off, empty composer → references
 //! → settings → prompt → send (never twice, ADR 0007) → wait for the new tiles → download. In
-//! the agent composer (`agent`): image defaults → `/image` → prompt → send → no confirmation.
+//! the agent composer (`agent`): `/image` → its own settings → prompt → send → no confirmation.
 
 use super::{
     agent::{AgentReport, Setup, SlashProbe, CONFIRM_ASKED},
@@ -57,8 +57,10 @@ pub struct FlowGenerated {
     /// Name Flow suggested per image (its title + id prefix), when the menu download ran.
     pub titles: Vec<Option<String>>,
     pub settings: SettingsState,
-    /// Agent composer only: what its image defaults set and the `agent` output.
+    /// Agent composer only: the `agent` output (and its transcript).
     pub agent: Option<AgentReport>,
+    /// pt-BR: what Flow delivered differs from the request (count, ratio); the images are kept.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -264,7 +266,8 @@ impl BrowserSession {
     /// `nanobanana_status` with `check_ui`: opens (or reuses) the project, checks the login and
     /// maps the UI read-only (`inspect_flow`; `probe` types one `/` and erases it, or clicks `/image`
     /// and cleans up); like a generation, it leaves the browser warm on success and closes it on
-    /// failure, or when the agent dialog did not close with Escape or the `/image` probe did not clear.
+    /// failure, or when the agent dialog did not close with Escape, the `/image` probe did not clear
+    /// or the settings popover its chip showed stayed open.
     pub async fn check_flow_ui(
         &mut self,
         probe: SlashProbe,
@@ -277,7 +280,10 @@ impl BrowserSession {
         }
         .await;
         let left_open = result.as_ref().is_ok_and(|map| {
-            map["agent"]["closed"] == false || map["agent"]["image_command"]["cleared"] == false
+            let image = &map["agent"]["image_command"];
+            map["agent"]["closed"] == false
+                || image["cleared"] == false
+                || image["settings"]["closed"] == false
         });
         if result.is_ok() && !left_open {
             self.release_warm();
@@ -339,21 +345,15 @@ impl BrowserSession {
         progress("ajustando modelo, proporção e quantidade…");
         let agent = self.agent_mode().await?;
         let (settings, setup) = if agent {
-            let setup = steps
-                .run("settings", self.apply_image_defaults(options))
-                .await?;
-            (setup.settings(options), Some(setup))
+            let (settings, setup) = self.direct_settings(&steps, options, artifacts).await?;
+            (settings, Some(setup))
         } else {
-            (
-                steps.run("settings", self.apply_settings(options)).await?,
-                None,
-            )
+            let settings = self.apply_settings(options, false);
+            (steps.run("settings", settings).await?, None)
         };
         let baseline = steps.run("baseline", self.settled_baseline()).await?;
         progress("enviando o prompt…");
         if let Some(setup) = setup {
-            let command = self.choose_image_command(artifacts);
-            steps.run("command", command).await?;
             let typed = self.type_agent_prompt(prompt, options.references.len(), artifacts);
             steps.run("type", typed).await?;
             *sent_agent = Some(setup);
@@ -371,12 +371,6 @@ impl BrowserSession {
                 self.wait_flow(progress, &baseline, &uploads, want, agent),
             )
             .await?;
-        if ids.len() < want {
-            warn!(
-                got = ids.len(),
-                want, "Flow returned fewer images than asked"
-            );
-        }
         progress("baixando as imagens…");
         let fetched = steps
             .run(
@@ -395,6 +389,11 @@ impl BrowserSession {
             Ok::<_, String>(saved)
         })?;
         info!(count = images.len(), "images saved");
+        let dims: Vec<_> = images.iter().map(|image| image.dimensions).collect();
+        let warnings = options.delivery_warnings(&dims);
+        if !warnings.is_empty() {
+            warn!(?warnings, "Flow delivered something other than asked");
+        }
         Ok(FlowGenerated {
             project_url: self.url.clone(),
             images,
@@ -402,6 +401,7 @@ impl BrowserSession {
             titles,
             settings,
             agent: None,
+            warnings,
         })
     }
 

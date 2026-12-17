@@ -241,6 +241,7 @@ impl BrowserSession {
                 .and_then(|p| p.as_ref())
                 .map(|p| p.html.as_str());
             let image_html = image.as_ref().map_or("", |i| i.html.as_str());
+            let settings_html = image.as_ref().map_or("", |i| i.settings_html.as_str());
             artifacts::save_check(
                 dir,
                 &[
@@ -251,6 +252,7 @@ impl BrowserSession {
                     ),
                     ("commands.html", commands_html.unwrap_or_default()),
                     ("image_command.html", image_html),
+                    ("direct_settings.html", settings_html),
                 ],
             )
         });

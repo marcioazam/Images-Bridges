@@ -158,14 +158,49 @@ pub struct FlowOptions {
     pub resolution: Option<&'static str>,
     pub reasoning: Option<Reasoning>,
     pub count: u8,
-    /// The caller passed `resolution`/`reasoning` (not the model's default): the agent's image defaults fail
-    /// when they lack it, and skip a default.
-    pub resolution_explicit: bool,
-    pub reasoning_explicit: bool,
     pub download: Download,
     pub references: Vec<PathBuf>,
     pub output_dir: Option<PathBuf>,
     pub filename: Option<String>,
+}
+
+/// How far a delivered image's width/height may be from the requested ratio (relative).
+const RATIO_TOLERANCE: f64 = 0.03;
+
+impl FlowOptions {
+    /// pt-BR warnings when what Flow delivered differs from the request: fewer or more images than `count`, or an
+    /// image (`dims`, in order; `None` = not measured, skipped) off `aspect_ratio` by more than 3%. Never discards.
+    pub fn delivery_warnings(&self, dims: &[Option<(u32, u32)>]) -> Vec<String> {
+        let mut warnings = Vec::new();
+        if dims.len() != usize::from(self.count) {
+            warnings.push(format!(
+                "o Flow entregou {} de {} imagens pedidas",
+                dims.len(),
+                self.count
+            ));
+        }
+        let Some((w, h)) = self.aspect_ratio.split_once(':') else {
+            return warnings;
+        };
+        let (Ok(w), Ok(h)) = (w.parse::<f64>(), h.parse::<f64>()) else {
+            return warnings;
+        };
+        for (n, (width, height)) in dims
+            .iter()
+            .enumerate()
+            .filter_map(|(n, d)| Some((n, (*d)?)))
+        {
+            let off = (f64::from(width) / f64::from(height)) / (w / h) - 1.0;
+            if height == 0 || off.abs() > RATIO_TOLERANCE {
+                warnings.push(format!(
+                    "a imagem {} tem {width}×{height}, fora da proporção pedida {} (±3%)",
+                    n + 1,
+                    self.aspect_ratio
+                ));
+            }
+        }
+        warnings
+    }
 }
 
 fn one_of<T: Copy>(
@@ -243,8 +278,6 @@ pub fn validate(raw: &RawFlowOptions, roots: &[PathBuf]) -> Result<FlowOptions, 
         resolution: resolution.or(model.has_resolution().then_some("2k")),
         reasoning: reasoning.or(model.has_reasoning().then_some(Reasoning::High)),
         count: count as u8,
-        resolution_explicit: resolution.is_some(),
-        reasoning_explicit: reasoning.is_some(),
         download,
         references: files.references,
         output_dir: files.output_dir,
@@ -278,7 +311,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!((lite.resolution, lite.reasoning), (None, None));
-        assert!(!options.resolution_explicit && !options.reasoning_explicit);
         let nb21 = validate(
             &RawFlowOptions {
                 model: Some("nano-banana-2.1".into()),
@@ -292,7 +324,41 @@ mod tests {
             (nb21.resolution, nb21.reasoning),
             (None, Some(Reasoning::Medium))
         );
-        assert!(nb21.reasoning_explicit && !nb21.resolution_explicit);
+    }
+
+    #[test]
+    fn deliveries_off_the_count_or_the_ratio_warn() {
+        let options = validate(
+            &RawFlowOptions {
+                aspect_ratio: Some("3:4".into()),
+                count: Some(2),
+                ..raw()
+            },
+            &[],
+        )
+        .unwrap();
+        assert!(options
+            .delivery_warnings(&[Some((1024, 1365)), Some((768, 1024))])
+            .is_empty());
+        // 3% either side: 0.75 × 1.03 ≈ 0.7725 is in, 0.80 is out; an unmeasured image is skipped.
+        assert!(options
+            .delivery_warnings(&[Some((772, 1000)), None])
+            .is_empty());
+        assert_eq!(
+            options.delivery_warnings(&[Some((1493, 640))]),
+            [
+                "o Flow entregou 1 de 2 imagens pedidas",
+                "a imagem 1 tem 1493×640, fora da proporção pedida 3:4 (±3%)"
+            ]
+        );
+        assert_eq!(
+            options.delivery_warnings(&[Some((800, 1000)), Some((10, 0)), Some((3, 4))]),
+            [
+                "o Flow entregou 3 de 2 imagens pedidas",
+                "a imagem 1 tem 800×1000, fora da proporção pedida 3:4 (±3%)",
+                "a imagem 2 tem 10×0, fora da proporção pedida 3:4 (±3%)"
+            ]
+        );
     }
 
     #[test]

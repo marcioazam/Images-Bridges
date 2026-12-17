@@ -1,31 +1,21 @@
-//! Browser side of the "Padrões de imagem" sub-panel of the agent settings dialog, whose markup was never seen
-//! on the real page (docs/2026-12-17-nanobanana-flow-agente-imagem.md): the row that opens it, its title,
-//! controls, radio groups and the menus its openers open (each closed with Escape), the choice of one entry per
-//! dimension (clicked only when it differs, verified after) and the way back (Escape, else its back control).
-//! A group is only ever clicked when `defaults::classify` maps it to a dimension: never a confirm toggle or Mode.
+//! Browser side of the "Padrões de imagem" sub-panel of the agent settings dialog
+//! (docs/2026-12-17-nanobanana-flow-agente-imagem.md), read only by `check_ui` since stage 2c: the row that opens it,
+//! its title, controls, radio groups and the menus its openers open (each closed with Escape) and the way back
+//! (Escape, else its back control). Nothing in it is ever chosen.
 
-use super::defaults::{self, Dim, Entry, Group, Kind};
+use super::defaults::{self, Entry, Group, Kind};
 use crate::browser::BrowserSession;
-use crate::flow::{
-    options::FlowOptions,
-    selectors::{
-        agent::{
-            dialog_prelude, menu_script, opener_css, Menu, CLICK_WAIT, CONTROLS, GONE_WAIT,
-            HTML_MAX, OPEN_WAIT,
-        },
-        Find,
-    },
+use crate::flow::selectors::{
+    agent::{dialog_prelude, CLICK_WAIT, CONTROLS, GONE_WAIT, HTML_MAX, OPEN_WAIT},
+    Find,
 };
 use crate::telemetry::error::{ErrorKind, FlowError};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::time::Duration;
-use tracing::{info, warn};
+use tracing::warn;
 
 /// Menu openers read in the sub-panel (the brief's bound).
 const MAX_OPENERS: usize = 6;
-const VERIFY_WAIT: Duration = Duration::from_secs(4);
-const CONFIRM_TEXTS: [&str; 4] = ["Sempre", "Nunca", "Always", "Never"];
 
 /// The dialog (`dialog_prelude`) as the sub-panel shows it, or as its main view when the row is still there.
 fn panel_script(before: usize) -> String {
@@ -84,42 +74,6 @@ fn back_find(before: usize) -> Find<'static> {
     )
 }
 
-/// The entry `text` of the `index`-th visible radio group of the panel.
-fn radio_find(before: usize, dim: Dim, index: usize, text: &str) -> Find<'static> {
-    css_find(
-        dim.item(),
-        "radio",
-        format!(
-            "{}\nconst g = dialog ? [...dialog.querySelectorAll('[role=radiogroup]')].filter(visible)[{index}] : null;\nreturn g ? radios(g).find((e) => short(label(e), 80) === {text}) || null : null;",
-            radios_prelude(before),
-            text = Value::from(text)
-        ),
-    )
-}
-
-/// The entry `text` of the open menu (outside the dialog), as `menu_script` names it.
-fn item_find(before: usize, dim: Dim, text: &str) -> Find<'static> {
-    css_find(
-        dim.item(),
-        "menuitemradio",
-        format!(
-            "{}\nreturn [...document.querySelectorAll('[role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=option]')].find((e) => visible(e) && !(dialog && dialog.contains(e)) && short(label(e), 80) === {text}) || null;",
-            dialog_prelude(before),
-            text = Value::from(text)
-        ),
-    )
-}
-
-fn opener_find(before: usize, dim: Dim, index: usize) -> Find<'static> {
-    Find {
-        name: dim.name(),
-        css: opener_css(index, before),
-        role: "button",
-        names: &[],
-        contains: false,
-    }
-}
-
 #[derive(Debug, Deserialize)]
 struct RawGroup {
     label: Option<String>,
@@ -136,23 +90,6 @@ pub(super) struct Panel {
     groups: Vec<RawGroup>,
     openers: usize,
     html: String,
-}
-
-impl Panel {
-    /// The checked entry of the confirm toggles ("Sempre"/"Nunca"), read and never clicked.
-    pub fn confirm(&self) -> Option<String> {
-        self.groups
-            .iter()
-            .filter(|group| {
-                group
-                    .entries
-                    .iter()
-                    .any(|entry| CONFIRM_TEXTS.contains(&entry.text.as_str()))
-            })
-            .flat_map(|group| &group.entries)
-            .find(|entry| entry.checked)
-            .map(|entry| entry.text.clone())
-    }
 }
 
 /// In the sub-panel (the dialog is open and its row is gone).
@@ -175,68 +112,9 @@ pub(in crate::flow) struct ImageDefaults {
     pub html: String,
 }
 
-/// What the generation set: `None` = the sub-panel has no such control (or the model none).
-#[derive(Debug, Default)]
-pub(super) struct Applied {
-    pub resolution: Option<&'static str>,
-    pub reasoning: Option<crate::flow::options::Reasoning>,
-}
-
-/// `elemento `<dim>` não encontrado no Flow`: the sub-panel lacks a dimension the caller asked for.
-fn lacking(dim: Dim, groups: &[Group]) -> FlowError {
-    let offered: Vec<&str> = Dim::ORDER
-        .into_iter()
-        .filter(|one| groups.iter().any(|group| group.dimension == Some(*one)))
-        .map(Dim::word)
-        .collect();
-    FlowError::new(
-        ErrorKind::ElementNotFound,
-        format!(
-            "elemento `{}` não encontrado no Flow (Padrões de imagem não tem {}; oferece: {})",
-            dim.name(),
-            dim.word(),
-            offered.join(", ")
-        ),
-    )
-}
-
-fn missing_entry(dim: Dim, wanted: &str, group: &Group) -> FlowError {
-    let entries: Vec<&str> = group
-        .entries
-        .iter()
-        .map(|entry| entry.text.as_str())
-        .collect();
-    FlowError::new(
-        ErrorKind::ElementNotFound,
-        format!(
-            "elemento `{}` não encontrado no Flow ({wanted:?} não está em Padrões de imagem; oferece: {})",
-            dim.item(),
-            entries.join(", ")
-        ),
-    )
-}
-
-fn not_accepted(dim: Dim, text: &str) -> FlowError {
-    FlowError::new(
-        ErrorKind::Internal,
-        format!(
-            "o Flow não aceitou {} {text:?} em Padrões de imagem",
-            dim.word()
-        ),
-    )
-}
-
 impl BrowserSession {
     pub(super) async fn image_panel(&self, before: usize) -> Result<Option<Panel>, String> {
         self.flow_eval(&panel_script(before)).await
-    }
-
-    /// Waits for the dialog's main view (its row on screen); the last reading, row or not.
-    pub(super) async fn main_view(&self, before: usize) -> Result<Option<Panel>, FlowError> {
-        let shown = |panel: &Option<Panel>| panel.as_ref().is_some_and(|panel| panel.row);
-        Ok(self
-            .poll_until(&panel_script(before), OPEN_WAIT, shown)
-            .await?)
     }
 
     /// Clicks the row once (navigation) and waits for the sub-panel; `None` when it did not open.
@@ -349,135 +227,15 @@ impl BrowserSession {
             html: html.join("\n"),
         }))
     }
-
-    /// In the open sub-panel: per dimension (model first; it may change the groups), the entry `options`
-    /// asks for, clicked only when it is not checked. An explicit value the panel lacks fails; a default is
-    /// skipped (and reported null).
-    pub(super) async fn set_image_defaults(
-        &self,
-        before: usize,
-        options: &FlowOptions,
-    ) -> Result<Applied, FlowError> {
-        let (_, mut groups, _) = self.image_groups(before).await?;
-        let mut applied = Applied::default();
-        for dim in Dim::ORDER {
-            let Some(wanted) = defaults::wanted(dim, options) else {
-                continue;
-            };
-            let Some(group) = groups.iter().find(|group| group.dimension == Some(dim)) else {
-                if defaults::explicit(dim, options) {
-                    return Err(lacking(dim, &groups));
-                }
-                info!(
-                    dimension = dim.word(),
-                    "Padrões de imagem has no such control: default skipped"
-                );
-                continue;
-            };
-            let entry = group
-                .entries
-                .iter()
-                .find(|entry| !entry.disabled && defaults::matches(dim, &entry.text, options))
-                .ok_or_else(|| missing_entry(dim, &wanted, group))?;
-            if !entry.checked {
-                let (group, text) = (group.clone(), entry.text.clone());
-                self.choose_entry(before, dim, &group, &text).await?;
-                if dim == Dim::Model {
-                    groups = self.image_groups(before).await?.1;
-                }
-            }
-            match dim {
-                Dim::Resolution => applied.resolution = options.resolution,
-                Dim::Reasoning => applied.reasoning = options.reasoning,
-                _ => {}
-            }
-        }
-        Ok(applied)
-    }
-
-    /// Clicks `text` in `group` and verifies it took: a radio must read checked; a menu, reopened, must
-    /// check it when its entries carry a checked state at all (the caption check covers the rest).
-    async fn choose_entry(
-        &self,
-        before: usize,
-        dim: Dim,
-        group: &Group,
-        text: &str,
-    ) -> Result<(), FlowError> {
-        match group.kind {
-            Kind::Radiogroup => {
-                self.flow_click(&radio_find(before, dim, group.index, text), CLICK_WAIT)
-                    .await?;
-                let checked = |panel: &Option<Panel>| {
-                    panel
-                        .as_ref()
-                        .and_then(|panel| panel.groups.get(group.index))
-                        .is_some_and(|raw| raw.entries.iter().any(|e| e.checked && e.text == text))
-                };
-                let panel = self
-                    .poll_until(&panel_script(before), VERIFY_WAIT, checked)
-                    .await?;
-                if !checked(&panel) {
-                    return Err(not_accepted(dim, text));
-                }
-            }
-            Kind::Menu => {
-                let script = menu_script(group.index, before);
-                self.flow_click(&opener_find(before, dim, group.index), CLICK_WAIT)
-                    .await?;
-                self.poll_until(&script, OPEN_WAIT, Menu::open).await?;
-                self.flow_click(&item_find(before, dim, text), CLICK_WAIT)
-                    .await?;
-                let closed = |menu: &Menu| !menu.open();
-                if !closed(&self.poll_until(&script, GONE_WAIT, closed).await?) {
-                    self.press_escape().await?;
-                    self.poll_until(&script, GONE_WAIT, closed).await?;
-                }
-                let (menu, _) = self.agent_menu(group.index, before).await?;
-                let entries: Vec<Entry> = menu.entries.iter().map(entry_of).collect();
-                if entries.iter().any(|entry| entry.checked)
-                    && !entries
-                        .iter()
-                        .any(|entry| entry.checked && entry.text == text)
-                {
-                    return Err(not_accepted(dim, text));
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn group(dim: Option<Dim>, texts: &[&str]) -> Group {
-        Group {
-            label: None,
-            kind: Kind::Menu,
-            index: 0,
-            dimension: dim,
-            entries: texts
-                .iter()
-                .map(|text| Entry {
-                    text: (*text).to_owned(),
-                    checked: false,
-                    disabled: false,
-                })
-                .collect(),
-        }
-    }
-
     #[test]
     fn the_scripts_read_and_never_click() {
-        let scripts = [
-            panel_script(1),
-            row_find(1).css,
-            back_find(1).css,
-            radio_find(1, Dim::Count, 2, "3").css,
-            item_find(1, Dim::Model, "Nano Banana 3").css,
-        ];
+        let scripts = [panel_script(1), row_find(1).css, back_find(1).css];
         for script in &scripts {
             for forbidden in [".click(", "dispatchEvent", "scrollIntoView", ".focus("] {
                 assert!(!script.contains(forbidden), "{forbidden} in {script}");
@@ -485,74 +243,25 @@ mod tests {
         }
         assert!(panel_script(1).contains("button.image-defaults-row"));
         assert!(panel_script(1).contains(".slice(0, 204800)"));
-        assert!(radio_find(1, Dim::Count, 2, "3")
-            .css
-            .contains("filter(visible)[2]"));
-        assert!(item_find(1, Dim::Model, "x")
-            .css
-            .contains("!(dialog && dialog.contains(e))"));
-        for find in [row_find(1), back_find(1), item_find(1, Dim::Model, "x")] {
+        for find in [row_find(1), back_find(1)] {
             assert!(find.names.is_empty(), "css only: {}", find.name);
         }
-        assert_eq!(opener_find(1, Dim::AspectRatio, 1).name, "aspect_picker");
     }
 
     #[test]
-    fn the_confirm_state_is_the_checked_toggle_of_its_group() {
-        let raw = |texts: &[(&str, bool)]| RawGroup {
-            label: None,
-            entries: texts
-                .iter()
-                .map(|(text, checked)| Entry {
-                    text: (*text).to_owned(),
-                    checked: *checked,
-                    disabled: false,
-                })
-                .collect(),
-        };
-        let panel = |groups| Panel {
-            row: true,
+    fn the_sub_panel_is_told_apart_and_menu_entries_parse() {
+        let panel = |row| Panel {
+            row,
             caption: None,
             title: None,
             controls: vec![],
-            groups,
+            groups: vec![],
             openers: 0,
             html: String::new(),
         };
-        let both = panel(vec![
-            raw(&[("Padrão", true), ("Deep thinking", false)]),
-            raw(&[("Sempre", false), ("Nunca", true)]),
-        ]);
-        assert_eq!(both.confirm().as_deref(), Some("Nunca"));
-        assert_eq!(panel(vec![raw(&[("Padrão", true)])]).confirm(), None);
-        assert!(!navigated(&Some(panel(vec![]))));
+        assert!(navigated(&Some(panel(false))));
+        assert!(!navigated(&Some(panel(true))));
         assert!(!navigated(&None));
-    }
-
-    #[test]
-    fn errors_name_the_dimension_and_what_is_offered() {
-        let groups = vec![
-            group(Some(Dim::Model), &["Nano Banana 3"]),
-            group(Some(Dim::Count), &["1", "2"]),
-            group(None, &["Sempre"]),
-        ];
-        let error = lacking(Dim::Resolution, &groups);
-        assert_eq!(error.kind, ErrorKind::ElementNotFound);
-        assert_eq!(
-            error.message,
-            "elemento `resolution` não encontrado no Flow (Padrões de imagem não tem resolução; oferece: modelo, quantidade)"
-        );
-        let error = missing_entry(Dim::AspectRatio, "21:9", &group(None, &["16:9 Widescreen"]));
-        assert!(error
-            .message
-            .starts_with("elemento `aspect_item` não encontrado no Flow (\"21:9\""));
-        assert!(error.message.ends_with("oferece: 16:9 Widescreen)"));
-        let error = not_accepted(Dim::Count, "3");
-        assert_eq!(error.kind, ErrorKind::Internal);
-        assert_eq!(
-            error.message,
-            "o Flow não aceitou quantidade \"3\" em Padrões de imagem"
-        );
         let entry = entry_of(&json!({"text": "Nano Banana 3", "checked": "true"}));
         assert!(entry.checked && !entry.disabled);
         assert!(!entry_of(&json!({"text": "a", "checked": null})).checked);

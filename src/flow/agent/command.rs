@@ -33,7 +33,7 @@ fn option_find() -> Find<'static> {
     }
 }
 
-fn not_found(detail: &str) -> FlowError {
+pub(super) fn not_found(detail: &str) -> FlowError {
     FlowError::new(
         ErrorKind::ElementNotFound,
         format!("elemento `image_command` não encontrado no Flow ({detail}); nada foi enviado"),
@@ -51,15 +51,16 @@ fn normalized(text: &str) -> String {
 }
 
 impl BrowserSession {
-    /// `/`, a bounded wait for the listbox, a click on `/image`, then the command shown with the listbox gone. On
-    /// a failure the evidence is read first (`with_evidence`), then the popup is closed and the editor cleared
-    /// (best effort).
-    pub(in crate::flow) async fn choose_image_command(
+    /// `/`, a bounded wait for the listbox, a click on `/image`, then the command shown with the listbox gone; returns
+    /// the prompt box's snapshot from just before the click (the chip's later checks need it). On a failure the
+    /// evidence is read first (`with_evidence`), then the popup is closed and the editor cleared (best effort).
+    pub(super) async fn choose_image_command(
         &self,
         artifacts: Option<(&str, &Path)>,
-    ) -> Result<(), FlowError> {
-        let Err(error) = self.choose_inner().await else {
-            return Ok(());
+    ) -> Result<Vec<String>, FlowError> {
+        let error = match self.choose_inner().await {
+            Ok(before) => return Ok(before),
+            Err(error) => error,
         };
         let error = self.with_evidence(error, artifacts).await;
         let _ = self.press_escape().await;
@@ -67,7 +68,7 @@ impl BrowserSession {
         Err(error)
     }
 
-    async fn choose_inner(&self) -> Result<(), FlowError> {
+    async fn choose_inner(&self) -> Result<Vec<String>, FlowError> {
         self.type_slash().await?;
         let listed = self
             .poll_until(&detect_script(None), OPEN_WAIT, |c: &Commands| c.open)
@@ -88,7 +89,7 @@ impl BrowserSession {
         if !after.took() {
             return Err(not_found("o comando /image não ficou no compositor"));
         }
-        Ok(())
+        Ok(before)
     }
 
     /// The prompt box's signatures just before the click, then one click on the `/image` option of the open

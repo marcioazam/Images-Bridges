@@ -159,7 +159,8 @@ comando direto `/image` desde a etapa 2 ([registro](2026-12-17-nanobanana-flow-a
   seções `h2.popover-heading`:
   1. "Confirmar antes de gerar": `mat-button-toggle-group[role=radiogroup]` com `button[role=radio]` "Sempre"
      (`aria-checked=true`; aria-description "O agente vai pedir confirmação antes de gerar mídia.") e "Nunca" ("… vai
-     gerar mídia e gastar créditos automaticamente."). Preferência da conta: a ponte só lê (`agent.confirm`).
+     gerar mídia e gastar créditos automaticamente."). Preferência da conta: só o `check_ui` lê (desde a etapa 2c a
+     geração não abre o diálogo e `agent.confirm` sai `null`).
   2. "Padrões": `flow-generation-defaults-rows` com `button.image-defaults-row` (`.defaults-row-title` "Padrões de
      imagem", `.defaults-row-caption` "🍌 Nano Banana 3, 16:9, 2 saídas", ícone `arrow_forward`) e
      `button.video-defaults-row` ("Padrões de vídeo", "Omni 1.2 Flash, 16:9, 1 saída").
@@ -193,17 +194,32 @@ comando direto `/image` desde a etapa 2 ([registro](2026-12-17-nanobanana-flow-a
   flow-base-prompt-box > … > div.prompt-top-row > flow-rich-text-editor.prompt-input` com
   `span.prosemirror-placeholder`, `div.prosemirror-editor > div.ProseMirror[role=textbox]` e espelho oculto
   `div[hidden] > span > span.leading-items` (vazio); `div.bottom-controls` com `flow-add-menu`,
-  `flow-agent-settings-popover` e `button[aria-label="Iniciar geração"]` (desabilitado vazio). **Não visto:** como o
-  `/image` escolhido aparece; a etapa 2b aceita chip, texto inicial ou elemento novo da caixa com "image"/"imagem"
-  (`src/flow/agent/composer.rs`) e a sonda `probe_image_command` lê isso sem enviar.
+  `flow-agent-settings-popover` e `button[aria-label="Iniciar geração"]` (desabilitado vazio).
+- **`/image` escolhido** (visto, `probe_image_command` 2026-12-17T04:47Z, `image_command.html` sem URL): o listbox
+  fecha e `div.bottom-controls` passa a ter, depois do `flow-add-menu`, `flow-direct-command-chip >
+  div.direct-command-chip` com `mat-icon.direct-command-chip-icon` "image", `span.direct-command-chip-label` "Imagem"
+  e `button[aria-label="Remover comando"]` (ícone `close`), fora do ProseMirror; o placeholder e o aria-label do
+  editor viram "Descreva a imagem"; `div.submit-controls` mostra o gatilho antigo visível
+  (`button.settings-trigger-button[aria-label="Gatilho de configurações"]`, `span.mdc-button__label >
+  span.direct-settings-summary` "🍌 Nano Banana 3 crop_landscape x1") ao lado do "Iniciar geração"; o
+  `flow-agent-settings-popover` não aparece nessa leitura. A detecção da etapa 2b pega o chip como elemento novo
+  (`new_item`).
+- **Configurações do `/image`** (etapa 2c, HIPÓTESE até a sonda ler o popover): o gatilho ao lado do chip abre o
+  popover antigo (tabela "Painel de configurações" abaixo) e é ele que decide modelo, proporção, quantidade,
+  resolução e raciocínio do `/image`; "Padrões de imagem" não vale para ele (a primeira geração real pelo `/image`,
+  com "Padrões de imagem" em 3:4 x2 2k, voltou 1 imagem 1493×640, 21:9 ~1k, como o gatilho). A sonda lê o popover
+  (`agent.image_command.settings`, `direct_settings.html`) sem escolher nada.
 - **Geração nesse modo** (`agent_settings` na tela e `settings` ausente ou escondido; com o gatilho visível vale o
   caminho antigo):
   1. preparo de sempre (tour, modal, composer vazio) e referências pelo upload de sempre;
-  2. diálogo → "Padrões de imagem" → modelo, proporção, quantidade (resolução e raciocínio só se o painel tiver);
-     clique só quando difere, conferido depois; sai, fecha e confere a `.defaults-row-caption`;
+  2. o modo (`.agent-settings-label`) é lido sem clique; o diálogo do agente e "Padrões de imagem" não são abertos
+     (etapa 2c);
   3. `/` no editor, espera o listbox e clica no `/image` exato (nunca Enter); confere listbox fechado e `/image` como
      chip, texto inicial ou elemento novo da caixa (etapa 2b); se não, ``elemento `image_command` …`` com o estado da
      caixa no detalhe e `composer.html` salvo antes do Escape e do apagar;
+  3b. espera o gatilho ao lado do chip (até 4 s; se não vier, ``elemento `settings` …`` com a mesma evidência) e
+     ajusta modelo, proporção, resolução, raciocínio e quantidade pelo caminho antigo (`apply_settings`); o rádio
+     Imagem/Vídeo é garantido se existir e pulado se faltar; depois confere que o chip continua;
   4. prompt literal (`Input.insertText`, cursor no fim); confere o texto todo (espaços normalizados, depois do
      `/image`) e o número de chips de referência;
   5. "Iniciar geração": daqui em diante conta como enviado (ADR 0007);
@@ -211,9 +227,11 @@ comando direto `/image` desde a etapa 2 ([registro](2026-12-17-nanobanana-flow-a
      (`flow-agent-conversation` ou `[role=log]`): `no_image`, sem clicar; senão coleta e baixa como antes;
   7. a conversa visível vai para `agent_transcript.txt` (0600, ≤ 200 KB, URLs removidas) e para `agent` no
      resultado.
-- **Inventado no fixture** (`agent=1`, nunca visto): o sub-painel (menus "Modelo" e "Proporção", rádios "Saídas", sem
-  resolução nem raciocínio), o chip `/image` no começo do editor, a conversa (`flow-agent-conversation[role=log]`,
-  mensagens com `data-message-author-role`) e o pedido de confirmação (`agent_confirm=1`).
+- **Inventado no fixture** (`agent=1`, nunca visto): a conversa (`flow-agent-conversation[role=log]`, mensagens com
+  `data-message-author-role`), o pedido de confirmação (`agent_confirm=1`), as formas negativas do comando
+  (`cmd=lead|none|open`) e, como hipótese, o gatilho do chip abrir o popover antigo e as imagens seguirem esse popover.
+  Real: o chip (`cmd=chip`, padrão) e o gatilho em `div.submit-controls`. Flags: `direct_trigger=hidden`,
+  `direct_mode=none` (popover sem Modo), `deliver=wrong` (1 imagem 21:9 qualquer que seja o pedido).
 
 ### Painel de configurações (`settings`)
 

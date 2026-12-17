@@ -30,6 +30,9 @@ pub struct CallSummary {
     pub prompt_len: usize,
     pub prompt_head: String,
     pub images: u32,
+    /// pt-BR: what was delivered differs from the request (NanoBanana: count, ratio); absent when none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 pub fn new_call_id() -> String {
@@ -102,6 +105,7 @@ mod tests {
             prompt_len: 1,
             prompt_head: "x".into(),
             images: 1,
+            warnings: vec![],
         }
     }
 

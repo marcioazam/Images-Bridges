@@ -22,13 +22,19 @@
      "Agente do Flow" switch, wraps the editor in `flow-rich-text-editor.prompt-input` (inside
      `flow-creative-agent-prompt-box`) with the new label and adds `button.agent-settings-button` ("Padrão"). Its dialog,
      the `/` popup and the editor's placeholder and hidden `.leading-items` mirror copy the structure read on 2026-12-17;
-     the "Padrões de imagem" dialog (`flow-settings-dialog`) copies the check_ui read of 2026-12-17T03:12Z (REAL). How the
-     chosen `/image` shows, the conversation and the agent's answer after the send are INVENTED (never seen); see the
-     script. `cmd=lead` (default; the `/image` chip at the head of the editor), `cmd=pill` (a new visible
-     `span.leading-items` pill outside the ProseMirror with a `mat-icon` "image", the text "Imagem" and a remove button),
-     `cmd=none` (the `/` vanishes and nothing shows), `cmd=open` (the listbox stays and nothing changes).
+     the "Padrões de imagem" dialog (`flow-settings-dialog`) copies the check_ui read of 2026-12-17T03:12Z (REAL). The
+     chosen `/image` as `cmd=chip` (default) is REAL (probe_image_command, 2026-12-17T04:47Z): a `flow-direct-command-chip`
+     outside the ProseMirror, after the add menu (`div.direct-command-chip` > `mat-icon.direct-command-chip-icon` "image",
+     `span.direct-command-chip-label` "Imagem", `button[aria-label="Remover comando"]`), placeholder and editor label
+     "Descreva a imagem", and the legacy settings trigger shown in `div.submit-controls`
+     (`span.direct-settings-summary` "🍌 Nano Banana 3 crop_landscape x1"). That trigger opening the legacy
+     popover, and generations following it (count and aspect), are a HYPOTHESIS until the probe reads it. INVENTED
+     (never seen; negative cases): `cmd=lead` (a `/image` chip at the head of the editor, no trigger), `cmd=none` (the `/`
+     vanishes and nothing shows), `cmd=open` (the listbox stays and nothing changes); the conversation and the agent's
+     answer after the send. `direct_trigger=hidden`: the trigger stays hidden after the chip. `direct_mode=none`: the
+     direct popover has no Imagem/Vídeo radio. `deliver=wrong`: a send delivers one 21:9 image whatever was set.
      `agent_confirm=1`: after the send the agent asks for confirmation instead of generating. `agent_cmds=noimage`: the
-     `/` popup has no `/image`. -->
+     `/` popup has no `/image`. Generated images are named `<uuid>-r<w>x<h>` (their ratio; the server sizes them). -->
 <style>
   body { font-family: sans-serif; margin: 0; }
   cdk-virtual-scroll-viewport { display: block; height: 420px; overflow: auto; padding: 8px; }
@@ -209,39 +215,54 @@
     $('send').type = 'button';
   }
   // Agent composer (`agent=1`): the markup seen on the real page (dialog sections, `/` popup, editor placeholder and
-  // hidden `.leading-items` mirror, the separate "Configurações" dialog of "Padrões de imagem") plus the INVENTED parts:
-  // the agent popover staying open behind that dialog ("Voltar" and "Fechar" close it, back to the popover), how the
-  // chosen command shows (`cmd`), and the conversation the agent writes after a send (`agent_confirm=1`: it asks for
-  // confirmation with "Gerar"/"Cancelar" and generates nothing). Escape closes the `/` popup, the Proporção menu, the
+  // hidden `.leading-items` mirror, the separate "Configurações" dialog of "Padrões de imagem", the `/image` chip and the
+  // legacy trigger it shows) plus the INVENTED parts: the agent popover staying open behind that dialog ("Voltar" and
+  // "Fechar" close it, back to the popover), the negative command forms (`cmd=lead|none|open`), and the conversation the
+  // agent writes after a send (`agent_confirm=1`: it asks for confirmation with "Gerar"/"Cancelar" and generates
+  // nothing). HYPOTHESIS: the trigger beside the chip opens the legacy popover, whose state (`state`) is what a send
+  // generates; "Padrões de imagem" (`defaults`) has no effect on it. Escape closes the `/` popup, the Proporção menu, the
   // "Configurações" dialog, then the agent popover.
   window.__clicked = false;
   const agentMode = q.get('agent') === '1';
-  const cmd = q.get('cmd') || 'lead';
+  const cmd = q.get('cmd') || 'chip';
   const forbid = (el) => el.addEventListener('click', () => { window.__clicked = true; note({ kind: 'forbidden', target: el.textContent.trim().slice(0, 40) }); });
   const choice = (el, run) => el.addEventListener('click', () => { note({ kind: 'choice', target: el.textContent.trim().slice(0, 40) }); run(); });
   const saidas = (n) => `${n} ${n === 1 ? 'saída' : 'saídas'}`;
   const THINK = { Baixo: 'Rápido e eficiente', Médio: 'Aprofundamento equilibrado', Alto: 'Muito detalhado' };
+  const defaults = { model: 'Nano Banana 3', ratio: '16:9', res: '2k', think: 'Alto', qty: 'x2' };
+  // The direct trigger as first read (2026-12-17T04:47Z: "🍌 Nano Banana 3 crop_landscape x1"; the image came 21:9, ~1k).
+  if (agentMode) Object.assign(state, { ratio: '21:9', qty: 'x1', res: '1k' });
+  let directChip = null;
   function renderAgent() {
     if (!agentMode) return;
-    const n = Number(state.qty.slice(1));
-    $('imagecaption').textContent = `🍌 ${state.model}, ${state.ratio}, ${saidas(n)}`;
+    const n = Number(defaults.qty.slice(1));
+    $('imagecaption').textContent = `🍌 ${defaults.model}, ${defaults.ratio}, ${saidas(n)}`;
     for (const label of $('defmodels').children) {
-      const on = label.dataset.model === state.model;
+      const on = label.dataset.model === defaults.model;
       label.classList.toggle('radio-option-selected', on);
       label.querySelector('input').checked = on;
       label.querySelector('mat-icon').textContent = on ? 'radio_button_checked' : 'radio_button_unchecked';
     }
-    $('subratio').setAttribute('aria-label', `Proporção: ${state.ratio}`);
-    $('subratio').innerHTML = `<span class="mdc-button__label"><span class="aspect-ratio-menu-trigger-content"><span class="aspect-ratio-menu-trigger-label">${state.ratio}</span></span></span>${icon('arrow_drop_down')}`;
-    for (const [id, value] of [['defcount', state.qty], ['defres', state.res], ['defthink', state.think]]) {
+    $('subratio').setAttribute('aria-label', `Proporção: ${defaults.ratio}`);
+    $('subratio').innerHTML = `<span class="mdc-button__label"><span class="aspect-ratio-menu-trigger-content"><span class="aspect-ratio-menu-trigger-label">${defaults.ratio}</span></span></span>${icon('arrow_drop_down')}`;
+    for (const [id, value] of [['defcount', defaults.qty], ['defres', defaults.res], ['defthink', defaults.think]]) {
       for (const b of $(id).querySelectorAll('button[role=radio]')) b.setAttribute('aria-checked', String(b.textContent === value));
     }
-    $('defthinkcaption').textContent = THINK[state.think];
-    document.querySelector('.prosemirror-placeholder').hidden = !!$('composer').textContent || !!document.querySelector('.direct-command-pill');
+    $('defthinkcaption').textContent = THINK[defaults.think];
+    const hint = directChip ? 'Descreva a imagem' : 'Descreva seu objetivo, use @ para adicionar mídia e / para comandos diretos';
+    const placeholder = document.querySelector('.prosemirror-placeholder');
+    placeholder.textContent = ` ${hint} `;
+    placeholder.hidden = !!$('composer').textContent;
+    $('composer').setAttribute('aria-label', hint);
+    // The legacy trigger shows beside the real chip only (REAL); `direct_trigger=hidden` keeps it hidden.
+    $('trigger').hidden = !directChip || q.get('direct_trigger') === 'hidden';
+    if ($('trigger').hidden) $('settings').hidden = true;
+    const [w, h] = state.ratio.split(':').map(Number);
+    $('trigger').innerHTML = `<span class="mdc-button__label"><span class="direct-settings-summary">🍌 ${state.model} ${icon(w > h ? 'crop_landscape' : w < h ? 'crop_portrait' : 'crop_square')} ${state.qty}</span></span>`;
   }
   if (agentMode) {
     $('agent').remove();
-    $('trigger').hidden = true;
+    if (q.get('direct_mode') === 'none') document.querySelector('flow-toggles[aria-label=Modo]').remove();
     const composer = $('composer');
     const editor = document.createElement('flow-rich-text-editor');
     editor.className = 'prompt-input';
@@ -257,6 +278,10 @@
     footer.className = 'agent-footer-actions';
     footer.innerHTML = '<flow-agent-settings-popover><button type="button" class="agent-settings-button" aria-haspopup="dialog" aria-expanded="false" aria-label="Agent settings, Standard"><span class="agent-settings-label">Padrão</span><mat-icon>settings_2</mat-icon></button></flow-agent-settings-popover>';
     $('send').before(footer);
+    const controls = document.createElement('div');
+    controls.className = 'submit-controls';
+    $('send').before(controls);
+    controls.append($('trigger'));
     const conversation = document.createElement('flow-agent-conversation');
     conversation.id = 'conversation'; conversation.setAttribute('role', 'log'); conversation.setAttribute('aria-label', 'Conversa'); conversation.hidden = true;
     box.prepend(conversation);
@@ -265,9 +290,10 @@
     pop.id = 'slashpop'; pop.setAttribute('role', 'listbox'); pop.className = 'direct-command-options'; pop.setAttribute('aria-label', 'Comandos'); pop.hidden = true;
     pop.innerHTML = commands.map(([glyph, command, hint], i) => `<button type="button" role="option" class="direct-command-option${i ? '' : ' direct-command-option-active'}" aria-selected="${!i}"><span class="direct-command-option-icon">${icon(glyph)}</span><span class="direct-command-option-text"><span dir="ltr" class="direct-command-option-command">${command}</span><span class="direct-command-option-hint">${hint}</span></span></button>`).join('');
     box.append(pop);
-    // INVENTED (`cmd`): what choosing a command does. `lead`: the typed `/` turns into a chip at the head of the editor;
-    // `pill`: the `/` goes and a pill (icon, "Imagem", a remove button "Apagar comando" leaves alone) shows in a new
-    // `span.leading-items` outside the ProseMirror; `none`: the `/` goes and nothing shows; `open`: nothing changes.
+    // What choosing a command does. `chip` (REAL, 2026-12-17T04:47Z): the `/` goes, the listbox closes and a
+    // `flow-direct-command-chip` shows outside the ProseMirror, after the add menu (`div.direct-command-chip` with the
+    // icon, "Imagem" and "Remover comando"), with the legacy trigger in `div.submit-controls` (`renderAgent`). INVENTED negative cases: `lead` (the typed `/` turns into a chip at the head of
+    // the editor, no trigger); `none` (the `/` goes and nothing shows); `open` (nothing changes).
     for (const option of pop.children) choice(option, () => {
       if (cmd === 'open') return;
       const command = option.querySelector('.direct-command-option-command').textContent;
@@ -278,12 +304,13 @@
         chip.className = 'direct-command-chip'; chip.contentEditable = 'false';
         chip.textContent = command;
         composer.prepend(chip, document.createTextNode(' '));
-      } else if (cmd === 'pill') {
-        const pill = document.createElement('span');
-        pill.className = 'leading-items direct-command-pill'; pill.dataset.command = command;
-        pill.innerHTML = `${icon('image')}Imagem<button type="button" class="pill-remove" aria-label="Remover"><mat-icon>close</mat-icon></button>`;
-        pill.querySelector('button').addEventListener('click', () => { pill.remove(); render(); });
-        editor.querySelector('.prosemirror-editor').before(pill);
+      } else if (cmd === 'chip') {
+        directChip = document.createElement('flow-direct-command-chip');
+        directChip.innerHTML = `<div class="direct-command-chip"><mat-icon role="img" class="direct-command-chip-icon" aria-hidden="true">image</mat-icon><span class="direct-command-chip-label">Imagem</span><button type="button" class="mdc-icon-button" aria-label="Remover comando"><mat-icon role="img" class="direct-command-chip-remove-icon" aria-hidden="true">close</mat-icon></button></div>`;
+        directChip.dataset.command = command;
+        const chip = directChip;
+        chip.querySelector('button').addEventListener('click', () => { chip.remove(); directChip = null; render(); });
+        $('add').after(chip);
       }
       render();
     });
@@ -295,16 +322,16 @@
     for (const label of $('defmodels').children) label.addEventListener('click', (event) => {
       if (event.target.matches('input')) return;
       note({ kind: 'choice', target: label.querySelector('.radio-option-label').textContent });
-      state.model = label.dataset.model;
+      defaults.model = label.dataset.model;
       renderAgent();
     });
     const toggles = (id, values, set) => {
       $(id).innerHTML = values.map((v) => `<mat-button-toggle role="presentation" class="mat-button-toggle toggle flex-toggle"${THINK[v] ? ` aria-description="${THINK[v]}"` : ''}><button type="button" class="mat-button-toggle-button" role="radio" aria-checked="false"><span class="mat-button-toggle-label-content"><span class="toggle-label"><span class="toggle-text">${v}</span></span></span></button></mat-button-toggle>`).join('');
       for (const b of $(id).querySelectorAll('button')) choice(b, () => { set(b.textContent); renderAgent(); });
     };
-    toggles('defcount', ['x1', 'x2', 'x3', 'x4'], (v) => { state.qty = v; });
-    toggles('defres', ['1k', '2k'], (v) => { state.res = v; });
-    toggles('defthink', ['Baixo', 'Médio', 'Alto'], (v) => { state.think = v; });
+    toggles('defcount', ['x1', 'x2', 'x3', 'x4'], (v) => { defaults.qty = v; });
+    toggles('defres', ['1k', '2k'], (v) => { defaults.res = v; });
+    toggles('defthink', ['Baixo', 'Médio', 'Alto'], (v) => { defaults.think = v; });
     const showPanel = (open) => {
       $('defaultspane').hidden = !open;
       if (!open) { $('subratiomenu').hidden = true; $('subratio').setAttribute('aria-expanded', 'false'); }
@@ -315,9 +342,9 @@
     for (const sel of ['.defaults-back', '.settings-close']) document.querySelector(sel).addEventListener('click', () => showPanel(false));
     for (const el of document.querySelectorAll('#agentpane .forbidden, #defaultspane .forbidden')) forbid(el);
     $('subratio').addEventListener('click', () => {
-      const cell = ([r, n]) => `<flow-menu-item${r === state.ratio ? ' class="selected"' : ''}><button class="mat-mdc-menu-item" role="menuitemradio" aria-checked="${r === state.ratio}"><span class="mat-mdc-menu-item-text"><span class="content"><span class="item-text"><span class="label">${r}</span><span class="caption"> ${n} </span></span></span></span></button></flow-menu-item>`;
+      const cell = ([r, n]) => `<flow-menu-item${r === defaults.ratio ? ' class="selected"' : ''}><button class="mat-mdc-menu-item" role="menuitemradio" aria-checked="${r === defaults.ratio}"><span class="mat-mdc-menu-item-text"><span class="content"><span class="item-text"><span class="label">${r}</span><span class="caption"> ${n} </span></span></span></span></button></flow-menu-item>`;
       $('subratios').innerHTML = `<div class="mat-mdc-menu-content"><div class="aspect-ratio-menu-columns"><div class="aspect-ratio-menu-column">${RATIOS.slice(0, 7).map(cell).join('')}</div><div class="aspect-ratio-menu-column">${RATIOS.slice(7).map(cell).join('')}</div></div></div>`;
-      for (const [i, item] of [...$('subratios').querySelectorAll('[role=menuitemradio]')].entries()) choice(item, () => { state.ratio = RATIOS[i][0]; showMenu(false); renderAgent(); });
+      for (const [i, item] of [...$('subratios').querySelectorAll('[role=menuitemradio]')].entries()) choice(item, () => { defaults.ratio = RATIOS[i][0]; showMenu(false); renderAgent(); });
       showMenu(true);
     });
     const showMenu = (open) => {
@@ -359,7 +386,7 @@
     $('aspect').innerHTML = `${state.ratio} ${icon('arrow_drop_down')}`;
     $('res').hidden = state.model !== 'Nano Banana 3';
     $('think').hidden = !['Nano Banana 3', 'Nano Banana 2.1'].includes(state.model);
-    for (const [group, value] of [[document.querySelector('flow-toggles[aria-label=Modo]'), state.mode === 'image' ? 'Imagem' : 'Vídeo'], [$('res'), state.res], [$('think'), state.think], [$('qty'), state.qty]]) {
+    for (const [group, value] of [[document.querySelector('flow-toggles[aria-label=Modo]'), state.mode === 'image' ? 'Imagem' : 'Vídeo'], [$('res'), state.res], [$('think'), state.think], [$('qty'), state.qty]].filter(([group]) => group)) {
       for (const b of radios(group)) b.setAttribute('aria-checked', String(text(b) === value));
     }
     const empty = !$('composer').textContent.trim();
@@ -369,9 +396,10 @@
   render();
 
   for (const group of document.querySelectorAll('flow-toggles')) {
-    if (group.closest('#defaultspane')) continue;
+    if (group.closest('#defaultspane, #agentpane')) continue;
     for (const b of radios(group)) b.addEventListener('click', () => {
       const value = text(b);
+      note({ kind: 'choice', target: value });
       if (group.id === 'res') state.res = value;
       else if (group.id === 'think') state.think = value;
       else if (group.id === 'qty') state.qty = value;
@@ -410,12 +438,12 @@
   });
   $('model').addEventListener('click', () => {
     $('models').innerHTML = MODELS.map((m) => `<button role="menuitem">🍌 ${m}${m.endsWith('Pro') ? ' <span>Disponível até 22 de dez.</span>' : ''}</button>`).join('');
-    for (const [i, b] of [...$('models').children].entries()) b.addEventListener('click', () => { state.model = MODELS[i]; closeMenus(); render(); });
+    for (const [i, b] of [...$('models').children].entries()) b.addEventListener('click', () => { note({ kind: 'choice', target: b.textContent.trim().slice(0, 40) }); state.model = MODELS[i]; closeMenus(); render(); });
     openMenu('modelmenu');
   });
   $('aspect').addEventListener('click', () => {
     $('aspects').innerHTML = RATIOS.map(([r, n]) => `<button role="menuitemradio" aria-checked="${r === state.ratio}">${r} ${n}</button>`).join('');
-    for (const [i, b] of [...$('aspects').children].entries()) b.addEventListener('click', () => { state.ratio = RATIOS[i][0]; closeMenus(); render(); });
+    for (const [i, b] of [...$('aspects').children].entries()) b.addEventListener('click', () => { note({ kind: 'choice', target: b.textContent.trim().slice(0, 40) }); state.ratio = RATIOS[i][0]; closeMenus(); render(); });
     openMenu('aspectmenu');
   });
   $('agent')?.addEventListener('click', () => $('agent').setAttribute('aria-pressed', String($('agent').getAttribute('aria-pressed') !== 'true')));
@@ -546,14 +574,15 @@
   function send() {
     const clone = $('composer').cloneNode(true);
     const chip = clone.querySelector('.direct-command-chip');
-    const pill = document.querySelector('.direct-command-pill');
-    const command = chip ? chip.textContent.trim() : (pill ? pill.dataset.command : null);
+    const direct = directChip;
+    const command = chip ? chip.textContent.trim() : (direct ? direct.dataset.command : null);
     chip?.remove();
     const prompt = clone.textContent.trim();
     if (!prompt) return;
     state.sent += 1;
     fetch('/__sent?d=' + encodeURIComponent(JSON.stringify({ prompt, command, model: state.model, ratio: state.ratio, res: state.res, think: state.think, qty: state.qty, mode: state.mode, agent: $('agent')?.getAttribute('aria-pressed') ?? null, chips: $('chips').children.length })), { keepalive: true }).catch(() => {});
-    $('composer').textContent = ''; $('chips').innerHTML = ''; pill?.remove(); render();
+    // INVENTED: the chip goes with the send (and the trigger with it).
+    $('composer').textContent = ''; $('chips').innerHTML = ''; direct?.remove(); directChip = null; render();
     if (agentMode && !converse(prompt, command)) return;
     if (has('snackfail')) {
       const bar = document.createElement('mat-snack-bar-container');
@@ -561,7 +590,10 @@
       document.body.append(bar);
       return;
     }
-    const count = Number(state.qty.slice(1));
+    // Fake images follow the settings the send used (`deliver=wrong`: one 21:9 image, as the first real `/image` call).
+    const wrong = q.get('deliver') === 'wrong';
+    const count = wrong ? 1 : Number(state.qty.slice(1));
+    const ratio = (wrong ? '21:9' : state.ratio).replace(':', 'x');
     const queue = has('queued') ? (Number(q.get('queue')) || 6000) : 0;
     const runFor = queue ? 2000 : delay;
     for (let n = 0; n < count; n += 1) {
@@ -573,7 +605,7 @@
       setTimeout(() => {
         clearInterval(timer);
         if (has('fail') || (has('partial') && n === 1)) { status(pending, 'Falha na geração. Tente outro comando.', false, true); return; }
-        const id = uuid();
+        const id = `${uuid()}-r${ratio}`;
         pending.replaceWith(tile(id, `Gerada ${n + 1}`, `/flow-img/${id}.png`));
         if (has('scrolled')) scrollGrid(400);
       }, runFor + queue + n * 200);
