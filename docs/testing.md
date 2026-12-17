@@ -23,7 +23,10 @@ inteira que toma o ponteiro e popover com `1 / 5`, "Avançar" e "Pular"; Escape 
 (2026-12-16) vem com `modal=<ms>` (depois da carga, ou do primeiro clique em "Apagar comando" com `modal_on=clear`):
 fundo da tela inteira que toma o ponteiro e um cartão `role=dialog aria-modal=true` com "A more powerful Flow",
 "Ver todos os registros de alterações" e "Começar" (gravam `changelog` e `optin` no `/__input`); Escape fecha, menos
-com `modal_esc=0`. Toda tecla Escape também vai ao `/__input` (`kind: key`). Cada envio aceito manda as configurações vistas pela página em
+com `modal_esc=0`. Toda tecla Escape também vai ao `/__input` (`kind: key`). O compositor do agente (2026-12-16) vem com `agent=1`:
+gatilho antigo oculto, sem o switch do agente, editor com o rótulo novo e `button.agent-settings-button`; o diálogo
+dele (rádios, switch, um abridor com menu de 2 itens) e o popup do `/` (listbox de 3 comandos) são **inventados**, e
+todo clique num item deles grava `agent_item` no `/__input`. Cada envio aceito manda as configurações vistas pela página em
 `/__sent?d=<json>` (`SENT_PAYLOADS`), e os testes conferem modelo, proporção, grupos, modo, agente e chips no que
 foi enviado. Imagens falsas: `/flow-img/*` (512 px) e `/flow-dl/<id>-<1K|2K|4K>.png` (download).
 

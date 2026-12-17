@@ -2,7 +2,7 @@
 
 Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, `asset_item`, `size_item`) e
 `src/flow/download.rs` (`tile_menu`, `toast_dismiss`), `src/flow/selectors/cover.rs` (`tour_skip`),
-`src/flow/selectors/modal.rs` (`modal_dismiss`) e
+`src/flow/selectors/modal.rs` (`modal_dismiss`), `src/flow/selectors/agent.rs` (`agent_settings`) e
 `src/browser/human.rs` (cursor, roda e pausas).
 - **Como os elementos são achados:** as estratégias são tentadas na ordem **css → aria**. A primeira que acha vence, vai
   para `calls.jsonl` (`strategies.<elemento>`) e é logada (`warn` quando não é css).
@@ -108,7 +108,7 @@ Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, 
 |---|---|---|---|
 | `composer` | `div.ProseMirror[contenteditable="true"][role="textbox"]`, `[contenteditable="true"][role="textbox"]` | textbox: O que você quer criar?, What do you want to create? | texto por `Input.insertText` |
 | `send` | `button.generate-icon-button[type="submit"]`, `button[aria-label="Iniciar geração"]`, `…"Start generating"` | button: Iniciar geração, Start generating, Generate | Enter uma vez, 2,5 s depois do clique sem sinal |
-| `settings` | `button.settings-trigger-button`, `button[aria-label="Gatilho de configurações"]`, `…"Settings trigger"` | button: Gatilho de configurações, Settings trigger | — |
+| `settings` | `button.settings-trigger-button`, `button[aria-label="Gatilho de configurações"]`, `…"Settings trigger"` (no compositor do agente fica `hidden` e vazio: `missing`) | button: Gatilho de configurações, Settings trigger | — |
 | `model_picker` | `button[aria-label="Selecionar família de modelos"]`, `…"Select model family"`; no estado do painel, o botão do overlay cujo texto começa com 🍌 | button: Selecionar família de modelos, Select model family | — |
 | `aspect_picker` | `button.aspect-ratio-menu-trigger`, `button[aria-label^="Proporção:"]`, `…^="Aspect ratio:"` | button contém: Proporção:, Aspect ratio: | — |
 | `add_menu` | `button.add-menu-trigger`, `button[aria-label="Adicionar elementos à caixa de comando"]` | button: Adicionar elementos à caixa de comando, Add elements to the prompt box | — |
@@ -127,6 +127,7 @@ Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, 
 | `toast_dismiss` | botão visível de `mat-snack-bar-container` (ou `.mat-mdc-snack-bar-container`) com texto Dispensar / Dismiss | button: Dispensar, Dismiss | — |
 | `tour_skip` | `button`/`[role=button]` visível com texto exato Pular / Skip, num contêiner (até 6 níveis acima) que também mostra um contador `^\s*\d+\s*/\s*\d+\s*$` ou tem um botão Avançar / Next | button: Pular, Skip (nome exato; só vale com um contador ou um Avançar/Next visível na página) | Escape, só com o tour detectado e o Pular sem receber o clique |
 | `modal_dismiss` (nunca clicado) | `[role=dialog]`, `[role=alertdialog]`, `[aria-modal="true"]`, `dialog[open]` visível com o elemento do topo no ponto do clique ou no centro da tela, fora os painéis da ponte e o tour | o próprio achado é por role e atributos ARIA (no DOM) | Escape, a única ação; no máximo 2 por chamada |
+| `agent_settings` | `button.agent-settings-button`; `button[aria-haspopup="dialog"]` com aria-label que começa com "Agent settings" ou "Configurações do agente" | button contém: Agent settings, Configurações do agente | Escape fecha o diálogo (só no `check_ui`) |
 
 ## Estrutura real e receitas
 
@@ -138,6 +139,30 @@ Fonte: `src/flow/selectors.rs` (`Target`, `radio`, `model_item`, `aspect_item`, 
   - Erro: `login necessário: rode \`azam-images-bridge login --nanobanana\``.
 - O switch "Agente do Flow" (`aria-pressed="true"`) muda o envio para o agente; o fluxo desliga antes de digitar.
 - Rascunho antigo e chips de referência: "Apagar comando" limpa os dois.
+
+### Compositor do agente (redesenho de 2026-12-16)
+
+Visto no Flow real em 2026-12-16 entre 15:21 e 23:05 UTC ([registro](2026-12-16-nanobanana-flow-redesenhado.md)).
+A ponte ainda não gera nesse modo (etapa 2); hoje só o lê.
+- O compositor virou um cartão flutuante de conversa (`flow-creative-agent-prompt-box`), com o cabeçalho "Nova
+  conversa" (`flow-agent-session-picker`).
+- Editor: ProseMirror `div[role=textbox][contenteditable]` em `flow-rich-text-editor.prompt-input`, aria-label
+  "Descreva seu objetivo, use @ para adicionar mídia e / para comandos diretos". O css do `composer` casa; o nome
+  ARIA dele não.
+- O gatilho antigo (`button.settings-trigger-button`) continua em `div.submit-controls`, com `hidden` e rótulo vazio:
+  o `settings` sai `missing`. O switch "Agente do Flow" (`agent_toggle`) sumiu.
+- Botão novo `agent_settings` em `div.agent-footer-actions > flow-agent-settings-popover`: `aria-haspopup="dialog"`,
+  `aria-expanded`, aria-label "Agent settings, Standard", rótulo `.agent-settings-label` com o modo ("Padrão"), ícone
+  `settings_2`, sem `aria-controls`. O diálogo que ele abre nunca foi visto.
+- O "Iniciar geração" (`send`) segue `button.generate-icon-button[type=submit]`.
+- A barra lateral mostra "Todas as mídias", "Conversas" e "Ferramentas" ("Criar ferramenta").
+- **`check_ui` nesse modo:** o mapa sai com `settings: "missing"` e `options: null`, e o campo `agent` traz a sonda
+  só leitura. Ela clica no `agent_settings`, lê o diálogo (título, headings, controles com o estado ARIA) e até 4
+  menus dele, fechando cada um com Escape, e fecha o diálogo com Escape. Nada dentro dele é escolhido. Com
+  `probe_commands: true`, digita um `/`, lê o popup de comandos, aperta Escape e apaga o `/`. O HTML lido vai para
+  `artifacts/check-<uuid>/` (`agent_settings.html`, `commands.html`).
+- **Geração nesse modo:** falha como antes em `settings` (``elemento `settings` não encontrado no Flow …``), com a
+  dica de rodar o `nanobanana_status` com `check_ui`.
 
 ### Painel de configurações (`settings`)
 

@@ -17,7 +17,11 @@
      pointer and a `role=dialog aria-modal=true` card with a chip, "A more powerful Flow", a body,
      "Ver todos os registros de alterações" (sets `window.__changelog`) and "Começar" (sets
      `window.__optin` and closes); Escape closes it unless `modal_esc=0`. Both buttons and every
-     Escape key press are posted to `/__input` too. -->
+     Escape key press are posted to `/__input` too.
+     Agent composer (real Flow redesign, 2026-12-16): `agent=1` hides the old settings trigger, drops the
+     "Agente do Flow" switch, wraps the editor in `flow-rich-text-editor.prompt-input` with the new label and adds
+     `button.agent-settings-button` ("Padrão"). Its dialog and the `/` popup are INVENTED (never seen on the real
+     page); see the script. -->
 <style>
   body { font-family: sans-serif; margin: 0; }
   cdk-virtual-scroll-viewport { display: block; height: 420px; overflow: auto; padding: 8px; }
@@ -56,6 +60,10 @@
   .modal-card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 520px; z-index: 2001; background: #202124; color: #fff; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
   .modal-body { max-height: 160px; overflow: auto; }
   .modal-footer { display: flex; justify-content: space-between; }
+  flow-rich-text-editor { flex: 1; display: block; }
+  #agentpane { right: 60px; bottom: 90px; width: 300px; }
+  #agentmenu { right: 380px; bottom: 90px; width: 220px; }
+  #slashpop { left: 120px; bottom: 90px; width: 320px; }
 </style></head>
 <body>
 <div id="about" hidden><h1>Flow</h1><a href="https://accounts.google.com/ServiceLogin" aria-label="Sign in">Sign in</a></div>
@@ -91,6 +99,15 @@
 </div>
 <div id="tilemenu" class="cdk-overlay-pane" hidden><div role="menu"><button role="menuitem"><mat-icon>favorite</mat-icon>Favorito</button><button role="menuitem"><mat-icon>add_2</mat-icon>Incluir no comando</button><button role="menuitem" id="dlitem" aria-haspopup="menu"><mat-icon>download</mat-icon>Fazer o download</button><button role="menuitem"><mat-icon>content_copy</mat-icon>Copiar</button><button role="menuitem"><mat-icon>edit</mat-icon>Renomear</button><button role="menuitem"><mat-icon>share</mat-icon>Compartilhar</button></div></div>
 <div id="dlmenu" class="cdk-overlay-pane" hidden><div role="menu" id="sizes"></div></div>
+<!-- INVENTED for `agent=1`: the real agent settings dialog and `/` popup were never seen. -->
+<div id="agentpane" class="cdk-overlay-pane" hidden><div role="dialog" aria-labelledby="agent-title">
+  <h2 id="agent-title">Configurações do agente</h2>
+  <div role="radiogroup" aria-label="Modo do agente"><button type="button" role="radio" aria-checked="true" class="agent-item">Padrão</button><button type="button" role="radio" aria-checked="false" class="agent-item">Direto</button></div>
+  <button type="button" role="switch" aria-checked="false" aria-label="Reescrever o comando" class="agent-item">Reescrever</button>
+  <button type="button" id="agentmodel" aria-haspopup="menu" aria-expanded="false">Modelo de imagem</button>
+</div></div>
+<div id="agentmenu" class="cdk-overlay-pane" hidden><div role="menu"><button role="menuitemradio" aria-checked="true" class="agent-item">Nano Banana 3</button><button role="menuitemradio" aria-checked="false" class="agent-item">Nano Banana Pro</button></div></div>
+<div id="slashpop" class="cdk-overlay-pane" hidden><div role="listbox" aria-label="Comandos"><div role="option" class="agent-item">/imagem <span class="description">Gera uma imagem direto</span></div><div role="option" class="agent-item">/video <span class="description">Gera um vídeo direto</span></div><div role="option" class="agent-item">/editar <span class="description">Edita a mídia anexada</span></div></div></div>
 <script>
 (() => {
   const q = new URLSearchParams(location.search);
@@ -150,6 +167,39 @@
       el.setAttribute('aria-labelledby', span.id);
     }
     $('send').type = 'button';
+  }
+  // Agent composer (`agent=1`): the markup seen on the real page, plus an INVENTED dialog (a radio group, a switch
+  // and one `aria-haspopup` control with a two-entry menu) and `/` popup (a three-entry listbox). A click on any of
+  // their items sets `window.__clicked` and posts `agent_item` to `/__input`; Escape closes the popup, the menu,
+  // then the dialog.
+  window.__clicked = false;
+  if (q.get('agent') === '1') {
+    $('agent').remove();
+    $('trigger').hidden = true;
+    const composer = $('composer');
+    const editor = document.createElement('flow-rich-text-editor');
+    editor.className = 'prompt-input';
+    composer.replaceWith(editor);
+    editor.append(composer);
+    composer.setAttribute('aria-label', 'Descreva seu objetivo, use @ para adicionar mídia e / para comandos diretos');
+    const footer = document.createElement('div');
+    footer.className = 'agent-footer-actions';
+    footer.innerHTML = '<flow-agent-settings-popover><button type="button" class="agent-settings-button" aria-haspopup="dialog" aria-expanded="false" aria-label="Agent settings, Standard"><span class="agent-settings-label">Padrão</span><mat-icon>settings_2</mat-icon></button></flow-agent-settings-popover>';
+    $('send').before(footer);
+    const button = footer.querySelector('button');
+    const showDialog = (open) => { $('agentpane').hidden = !open; button.setAttribute('aria-expanded', String(open)); };
+    button.addEventListener('click', () => showDialog($('agentpane').hidden));
+    $('agentmodel').addEventListener('click', () => { $('agentmenu').hidden = false; $('agentmodel').setAttribute('aria-expanded', 'true'); });
+    for (const item of document.querySelectorAll('.agent-item')) {
+      item.addEventListener('click', () => { window.__clicked = true; note({ kind: 'agent_item', target: item.textContent.trim() }); });
+    }
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      if (!$('slashpop').hidden) $('slashpop').hidden = true;
+      else if (!$('agentmenu').hidden) { $('agentmenu').hidden = true; $('agentmodel').setAttribute('aria-expanded', 'false'); }
+      else if (!$('agentpane').hidden) showDialog(false);
+    }, true);
+    composer.addEventListener('input', () => { $('slashpop').hidden = !composer.textContent.endsWith('/'); });
   }
 
   const radios = (group) => [...group.querySelectorAll('button[role=radio]')];
@@ -218,7 +268,7 @@
     for (const [i, b] of [...$('aspects').children].entries()) b.addEventListener('click', () => { state.ratio = RATIOS[i][0]; closeMenus(); render(); });
     openMenu('aspectmenu');
   });
-  $('agent').addEventListener('click', () => $('agent').setAttribute('aria-pressed', String($('agent').getAttribute('aria-pressed') !== 'true')));
+  $('agent')?.addEventListener('click', () => $('agent').setAttribute('aria-pressed', String($('agent').getAttribute('aria-pressed') !== 'true')));
   $('composer').addEventListener('input', render);
   $('clear').addEventListener('click', () => { $('composer').textContent = ''; $('chips').innerHTML = ''; render(); });
 
@@ -347,7 +397,7 @@
     const prompt = $('composer').textContent.trim();
     if (!prompt) return;
     state.sent += 1;
-    fetch('/__sent?d=' + encodeURIComponent(JSON.stringify({ prompt, model: state.model, ratio: state.ratio, res: state.res, think: state.think, qty: state.qty, mode: state.mode, agent: $('agent').getAttribute('aria-pressed'), chips: $('chips').children.length })), { keepalive: true }).catch(() => {});
+    fetch('/__sent?d=' + encodeURIComponent(JSON.stringify({ prompt, model: state.model, ratio: state.ratio, res: state.res, think: state.think, qty: state.qty, mode: state.mode, agent: $('agent')?.getAttribute('aria-pressed') ?? null, chips: $('chips').children.length })), { keepalive: true }).catch(() => {});
     $('composer').textContent = ''; $('chips').innerHTML = ''; render();
     if (has('snackfail')) {
       const bar = document.createElement('mat-snack-bar-container');

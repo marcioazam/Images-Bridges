@@ -240,16 +240,24 @@ impl BrowserSession {
     }
 
     /// `nanobanana_status` with `check_ui`: opens (or reuses) the project, checks the login and
-    /// maps the UI read-only (`inspect_flow`); like a generation, it leaves the browser warm on
-    /// success and closes it on failure.
-    pub async fn check_flow_ui(&mut self) -> Result<Value, FlowError> {
+    /// maps the UI read-only (`inspect_flow`; `probe_commands` types one `/` and erases it); like a
+    /// generation, it leaves the browser warm on success and closes it on failure, or when the
+    /// agent dialog did not close with Escape.
+    pub async fn check_flow_ui(
+        &mut self,
+        probe_commands: bool,
+        state_dir: Option<&Path>,
+    ) -> Result<Value, FlowError> {
         let result = async {
             self.start_warm().await?;
             self.require_flow_login().await?;
-            self.inspect_flow().await
+            self.inspect_flow(probe_commands, state_dir).await
         }
         .await;
-        if result.is_ok() {
+        let left_open = result
+            .as_ref()
+            .is_ok_and(|map| map["agent"]["closed"] == false);
+        if result.is_ok() && !left_open {
             self.release_warm();
         } else {
             self.close();
@@ -301,7 +309,10 @@ impl BrowserSession {
                 .await?;
         }
         progress("ajustando modelo, proporção e quantidade…");
-        let settings = steps.run("settings", self.apply_settings(options)).await?;
+        let settings = match steps.run("settings", self.apply_settings(options)).await {
+            Ok(settings) => settings,
+            Err(error) => return Err(self.agent_hint(error).await),
+        };
         let baseline = steps.run("baseline", self.settled_baseline()).await?;
         progress("enviando o prompt…");
         steps.run("type", self.type_flow_prompt(prompt)).await?;
@@ -400,7 +411,7 @@ impl BrowserSession {
     }
 
     /// "Apagar comando" clears text and chips; without it, Ctrl+A and Backspace.
-    async fn clear_composer(&self) -> Result<(), FlowError> {
+    pub(super) async fn clear_composer(&self) -> Result<(), FlowError> {
         let state = self.grid_state().await?;
         if state.composer_text.is_empty() && state.chips == 0 {
             return Ok(());
@@ -431,7 +442,13 @@ impl BrowserSession {
         }
     }
 
-    async fn key(&self, key: &str, code: &str, vk: u32, modifiers: u32) -> Result<(), String> {
+    pub(super) async fn key(
+        &self,
+        key: &str,
+        code: &str,
+        vk: u32,
+        modifiers: u32,
+    ) -> Result<(), String> {
         let cdp = self.cdp()?;
         for kind in ["keyDown", "keyUp"] {
             cdp.call(

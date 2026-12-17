@@ -112,9 +112,13 @@ duration_ms, images}`. Erros com os mesmos `error_kind` do GPT (`login necessár
 
 ### `nanobanana_status`
 
-Só leitura: os campos do `bridge_status` para o perfil do Flow, mais `configured`, `project_url` e `options`. Com
-`check_ui: true` abre o projeto e devolve a estratégia de cada elemento e as opções da UI ao vivo (modelos,
-proporções, grupos, créditos), sem selecionar nem enviar.
+Só leitura: os campos do `bridge_status` para o perfil do Flow, mais `configured`, `project_url`, `options` e
+`agent`. Com `check_ui: true` abre o projeto e devolve a estratégia de cada elemento e as opções da UI ao vivo
+(modelos, proporções, grupos, créditos), sem selecionar nem enviar. No compositor do agente do Flow (redesenho de
+2026-12-16) o painel antigo some (`options: null`) e `agent` traz o modo, o diálogo de configurações do agente lido sem
+escolher nada (controles, menus) e a pasta de artefatos. `probe_commands: true` (só com `check_ui`) digita apenas um
+`/` no editor, lê os comandos sugeridos em `agent.commands` e apaga o `/`, sem Enter nem envio
+([registro](docs/2026-12-16-nanobanana-flow-redesenhado.md)).
 
 ## Prompts MCP
 

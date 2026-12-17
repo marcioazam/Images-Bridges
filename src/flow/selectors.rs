@@ -11,6 +11,7 @@ use std::time::Duration;
 use tokio::time::{sleep, Instant};
 use tracing::warn;
 
+mod agent;
 mod cover;
 mod modal;
 
@@ -73,6 +74,7 @@ pub(super) enum Target {
     DownloadItem,
     ToastDismiss,
     TourSkip,
+    AgentSettings,
 }
 
 fn selector(css: &str) -> String {
@@ -81,7 +83,7 @@ fn selector(css: &str) -> String {
 
 impl Target {
     #[cfg(test)]
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Composer,
         Self::Send,
         Self::Settings,
@@ -96,6 +98,7 @@ impl Target {
         Self::DownloadItem,
         Self::ToastDismiss,
         Self::TourSkip,
+        Self::AgentSettings,
     ];
 
     pub fn find(self) -> Find<'static> {
@@ -195,6 +198,8 @@ impl Target {
                 ),
                 // The onboarding tour's skip button (cover.rs).
                 Self::TourSkip => (cover::TOUR_SKIP, cover::skip_css(), "button", &cover::SKIP_NAMES, false),
+                // The agent composer's settings button (agent.rs).
+                Self::AgentSettings => (agent::AGENT_SETTINGS, agent::settings_css(), "button", &agent::SETTINGS_NAMES, true),
             };
         Find {
             name,

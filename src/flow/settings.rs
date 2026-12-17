@@ -10,7 +10,7 @@ use crate::browser::BrowserSession;
 use crate::telemetry::error::{ErrorKind, FlowError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 use tokio::time::{sleep, Instant};
 
 const STEP_WAIT: Duration = Duration::from_secs(10);
@@ -229,26 +229,40 @@ impl BrowserSession {
     }
 
     /// Read-only map: strategy per element and the live options. Opens the popover and its
-    /// two menus to read them; selects nothing, types nothing, sends nothing.
-    pub async fn inspect_flow(&self) -> Result<Value, FlowError> {
+    /// two menus to read them (skipped, `options: null`, when the trigger is missing); with the
+    /// agent composer, `agent` is its probe (`probe_agent`). Selects nothing and sends nothing;
+    /// types only the `/` of `probe_commands`, then erases it.
+    pub async fn inspect_flow(
+        &self,
+        probe_commands: bool,
+        state_dir: Option<&Path>,
+    ) -> Result<Value, FlowError> {
         let mut elements = Map::new();
-        let mut note = async |target: Target| -> Result<(), FlowError> {
+        let mut note = async |target: Target| -> Result<bool, FlowError> {
             let find = target.find();
             let strategy = self.flow_find(&find, true).await?;
+            let found = strategy.is_some();
             let strategy = strategy.map_or("missing", |(strategy, _)| strategy.as_str());
             elements.insert(find.name.to_owned(), json!(strategy));
-            Ok(())
+            Ok(found)
         };
+        let mut found = Vec::new();
         for target in [
             Target::Composer,
             Target::Send,
             Target::Settings,
             Target::AddMenu,
             Target::Agent,
+            Target::AgentSettings,
         ] {
-            note(target).await?;
+            if note(target).await? {
+                found.push(target);
+            }
         }
         let read = async {
+            if !found.contains(&Target::Settings) {
+                return Ok(Value::Null);
+            }
             self.open_settings().await?;
             note(Target::ModelPicker).await?;
             note(Target::AspectPicker).await?;
@@ -263,7 +277,13 @@ impl BrowserSession {
         };
         let options = read.await;
         self.close_settings().await;
-        Ok(json!({"elements": elements, "options": options?}))
+        let options = options?;
+        let agent = if found.contains(&Target::AgentSettings) {
+            self.probe_agent(probe_commands, state_dir).await?
+        } else {
+            Value::Null
+        };
+        Ok(json!({"elements": elements, "options": options, "agent": agent}))
     }
 }
 
