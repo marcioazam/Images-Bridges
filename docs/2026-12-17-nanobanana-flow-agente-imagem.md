@@ -449,3 +449,142 @@ Testes alterados, com o motivo:
    (`trigger_hidden_after`).
 6. O rótulo `.agent-settings-label` está na tela antes do chip (o `mode` vem dele; a caixa com o chip não mostra o
    `flow-agent-settings-popover`).
+
+## Etapa 2d: um bloco novo só conta no topo da grade e nunca quando é upload (2026-12-17)
+
+### Evidência (em palavras; sem URL, ID de projeto ou conta)
+
+- **Um `ok` falso.** Uma chamada real em 2026-12-17T06:54:23–06:55:02Z pediu 1 imagem 3:4, 2k, com 1 referência, no
+  modo agente.
+  - Passos: `attach` 11,7 s, `command` 0,8 s, `settings` 3,8 s (a etapa 2c funcionou), `baseline` 0 ms, `type` 0,4 s,
+    `send` 1,0 s. Depois vieram **`wait` 2,0 s** (a geração real anterior levou 78,8 s) e `download` 18,4 s.
+  - O log mostrou três WARN, em ordem:
+    - a roda não trouxe o bloco à vista (`{what: tile}`);
+    - "tile menu missing" (`download_size` não achado), então o fluxo buscou a imagem mostrada;
+    - o aviso da 2c, "a imagem 1 tem 1664×936, fora da proporção pedida 3:4 (±3%)".
+  - A imagem devolvida era o upload `v1_layout.png` da chamada V1 (2026-12-16, ~15:19Z): diferença média de 0,02/255
+    contra o arquivo local.
+  - A imagem real da chamada ficou no Flow. O bridge respondeu `ok`, `images: 1`.
+- **Grade real** (`dom.html` de uma captura anterior, grade ociosa; lido só pelos seletores):
+  - a grade renderiza 12 `flow-image-tile` (rolagem virtual), o mais novo primeiro;
+  - os uploads têm o título do nome preparado pelo bridge em qualquer chamada (`ref-1-612077c6.png`,
+    `ref-1-8a899146.png`…), e sua hotbar não tem `redo`;
+  - os gerados têm título do Flow e `button.reuse-button` "Reutilizar comando" (`redo`);
+  - o upload da V1 era o 12º bloco, na borda da janela virtual.
+- **Causa** (confirmada no código):
+  - `new_ids` contava qualquer id renderizado fora da linha de base que não tivesse um nome preparado *desta* chamada;
+  - `settled_baseline` lê só a janela renderizada;
+  - depois do envio a janela mudou e o upload antigo entrou no DOM abaixo dos blocos da linha de base;
+  - `Tracker` encerrou a espera com ele como "novo".
+
+### Decisão (lead, 2026-12-17; o dono delegou: "Continuar e decida voce oque e melhor")
+
+Um bloco conta como geração nova só quando cumpre as três regras:
+
+1. o id não está na linha de base;
+2. não é upload:
+   - o título não é um nome preparado desta chamada;
+   - nem casa `^ref-\d+-[0-9a-f]{8}\.(png|jpe?g|webp)$` (sem caixa) de qualquer chamada;
+   - nem tem uma hotbar sem `redo`, quando a hotbar aparece;
+3. está no topo da grade:
+   - na ordem do DOM, vem antes do primeiro id da linha de base ainda renderizado;
+   - sem nenhum renderizado, a grade precisa estar no topo e o bloco entre os primeiros `count` + pendentes.
+
+Blocos que falham 2 ou 3 são ignorados, sem erro, e a espera segue até o timeout ou a falha de sempre. Vale também no
+compositor antigo. O download sem menu mantém o fallback. Uma imagem baixada idêntica, byte a byte, a uma referência
+da chamada falha `internal` antes de salvar. É uma rede de segurança, nunca um sucesso.
+
+### Implementação
+
+- **`src/flow/grid/`** (novo; `src/flow/` segue com 7 arquivos de código): o código da grade saiu de
+  `src/flow/generate.rs` (791 → 542 linhas) para três arquivos.
+  - **`mod.rs`:** `GridState`, o script de leitura, `GRID_SCROLL`, `SCROLL_TOP`, `grid_state`, `settled_baseline` e
+    `scroll_grid_top`.
+  - **`fresh.rs`:** `new_ids(state, baseline, uploads, want)`, que aplica as três regras, e `staged_name`, o padrão
+    sem regex (nenhuma dependência nova).
+  - **`tracker.rs`:** `Tracker` e `Outcome`, sem mudança de lógica: pendentes, falhas e snackbar seguem iguais.
+- **Script da grade:** para cada bloco pronto ganha `index` (posição entre todos os `flow-image-tile` no DOM, pendentes
+  incluídos) e `redo` (`true`/`false`; `null` sem hotbar), e no estado `top` (nenhuma grade rolada). `redo` tem duas
+  estratégias: css `.reuse-button` e `aria-label`/ícone.
+- **Rede de segurança** (`generate.rs` `echoes_a_reference`): depois do download, antes de salvar, compara cada
+  imagem com as cópias preparadas das referências. Se uma for igual, a chamada falha com `internal`, "o Flow devolveu
+  a própria referência como imagem gerada; nada foi baixado como resultado" (prefixo novo; kind existente).
+- **Sem mudança:** o sinal de envio de `send_flow` (qualquer id novo ainda conta como sinal; ADR 0007, nunca reenviar)
+  e os contratos de pendente, falha e snackbar.
+- **Fixture:**
+  - **Hotbar:** os blocos gerados e antigos ganharam "Favorito" e "Reutilizar comando" (`redo`); os uploads não têm
+    `redo`, como no real.
+  - **`stale_upload=1`** (derivado da falha real): o upload antigo `ref-1-0123abcd.png`, sem `redo` e sem menu, fica
+    fora do DOM até o envio. Logo depois entra abaixo dos blocos da linha de base. A geração real chega depois, no
+    topo. A janela virtual é simplificada: só esse bloco entra e sai.
+  - **`deliver=echo`** (inventado): o único bloco novo, no topo e com `redo`, mostra e baixa o arquivo enviado (blob).
+
+### Contratos de teste alterados (antigo → novo)
+
+- `generate::tests::new_ids_skip_the_baseline_and_this_calls_uploads` foi para `grid::fresh`. O título de upload do
+  teste passou de `ref-1-abcd1234.png` para `my upload.png`, porque um nome preparado agora é excluído pela regra 2
+  sozinha. A parte "títulos ausentes" virou `missing_tile_fields_never_panic`.
+  - Antigo: sem títulos e com linha de base vazia, os 3 ids contavam.
+  - Novo: o bloco precisa estar no topo; sem `index`, o bloco não conta e nada entra em pânico.
+- `the_wait_ends_…`, `a_partial_result_…` e `failures_and_silence_…` foram movidos para `grid::tracker`, iguais.
+- `scripts_and_messages` foi dividido: a parte da grade foi para `grid::tests`.
+
+Testes novos:
+
+- **Unitários:** `staged_names_of_any_call_are_uploads`, `staged_titles_from_another_call_are_never_fresh`,
+  `a_fresh_id_counts_only_above_the_first_rendered_baseline_tile`, `a_hotbar_without_redo_is_an_upload`,
+  `missing_tile_fields_never_panic`, `with_no_baseline_tile_rendered_the_grid_must_be_at_the_top`,
+  `the_grid_script_reads_pending_tiles_and_the_hotbar`, `a_grid_state_parses_with_its_tile_fields` e
+  `an_image_identical_to_a_reference_is_an_echo`.
+- **Chrome** (`tests/flow/agent/grid.rs`):
+  - `an_old_upload_below_the_baseline_is_never_the_agent_generation` e `…_legacy_generation`: o pedido da chamada
+    falha (1, 3:4, 2k, 1 referência) devolve o bloco gerado `-r3x4`, 1024×1365, sem `warnings`, e `calls.jsonl` tem
+    `ok`, `images: 1` e nenhum aviso;
+  - `a_download_identical_to_the_calls_reference_fails_internal`: falha `internal` com o texto acima, 1 envio, nada
+    em `out/`.
+
+### TDD
+
+- **Vermelho** (`src/` da `main` `269bdee` com o fixture e os testes novos):
+  `--test flow -- --ignored --skip live_ --test-threads=1 agent::grid` deu 0 ok e 3 falhas.
+  - Os dois `stale_upload` devolveram `media_ids: ["stale-upload-0123abcd"]` com
+    `warnings: ["a imagem 1 tem 1024×1024, fora da proporção pedida 3:4 (±3%)"]`. É a falha real.
+  - O `echo` devolveu `ok` com a referência de 64×64.
+- **Verde:** `agent::grid` deu 3 ok. A suíte `--test flow -- --ignored --skip live_ --test-threads=1` deu 65 ok. A
+  unidade `flow::` deu 75 ok. `scripts/gate.sh test` passou: 241 unitários e as suítes sem Chrome. `scripts/gate.sh
+  static` passou: fmt, os dois clippy `-D warnings`, a estrutura e os nomes de teste.
+- **Cobertura:** `scripts/gate.sh coverage` passou numa rodada só, com todo arquivo de `src/` ≥ 80% (suíte do Flow
+  77 ok, contrato 44 ok). Arquivos tocados: `flow/generate.rs` 88,97%, `flow/grid/fresh.rs` 100%,
+  `flow/grid/mod.rs` 92,96% e `flow/grid/tracker.rs` 99,05%.
+
+### Leitura da grade no `check_ui` (pedido do lead, mesma etapa)
+
+- **Por quê:** o risco 1 abaixo e o script novo (`index`, `redo`, `top`) não estão medidos no DOM real. Se o script
+  quebrar, ou marcar `redo: false` nos blocos do `/image`, a próxima geração real falha depois do envio e perde o
+  crédito. Os blocos no topo da grade real hoje são gerações reais do `/image` (2026-12-17T04:49Z e 06:54Z) e os
+  uploads delas: uma sonda só de leitura responde às duas perguntas sem crédito.
+- **O quê:** `nanobanana_status` com `check_ui: true` devolve `grid` (`src/flow/grid/fresh.rs` `report`, lido por
+  `grid_report` em `src/flow/grid/mod.rs`, chamado primeiro em `inspect_flow`):
+  - a forma é `{top, pending, tiles: [{index, staged_upload, redo}]}` por bloco pronto, com `redo` exatamente como
+    `new_ids` o vê;
+  - nunca traz id, título ou URL na saída, no log ou em artefato;
+  - falha vira `grid: {error}` em pt-BR, sem o texto do erro de formato (ele pode citar um valor da página), e o
+    resto do `check_ui` segue.
+- **Próximo passo:** a próxima sonda real (`check_ui`), antes de qualquer geração, mede o risco 1 e o script no DOM
+  real. O esperado é `staged_upload: true, redo: false` nos uploads e `staged_upload: false, redo: true` nos gerados.
+- **Teste:** o fixture ganhou `old_upload=1`: um upload de outra chamada, `ref-1-89abcdef.png` sem `redo`, no topo,
+  como na grade real.
+  - `check_ui_reports_the_grid_tiles_without_ids_or_titles` (`tests/flow/agent/grid.rs`) falhou antes, com
+    `grid` `null`, e passa depois.
+  - Ele espera o upload em `index` 0 e os dois gerados com `redo: true`, `top: true`, `pending: 0`, e nenhum id,
+    título ou URL do fixture na saída.
+  - Unitário: `the_report_has_no_id_or_title`.
+
+### Riscos (o que a próxima chamada real testa)
+
+1. O gerado tem o `redo` na hotbar já quando a imagem aparece. Se a hotbar vier antes do `redo`, o bloco é ignorado
+   até o `redo` chegar. Se ele nunca chegar, a espera termina por timeout ou falha, nunca por `ok` falso.
+2. A linha de base renderizada fica no DOM depois do envio. Se a janela tirar todos esses blocos, vale a regra
+   "grade no topo, entre os primeiros `count` + pendentes".
+3. A rede de segurança só pega cópia byte a byte. O caso real (upload recodificado, diferença de 0,02/255) é coberto
+   pelas regras 2 e 3, não por ela.

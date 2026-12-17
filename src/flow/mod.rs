@@ -6,6 +6,7 @@
 mod agent;
 mod download;
 mod generate;
+mod grid;
 mod options;
 mod selectors;
 mod settings;

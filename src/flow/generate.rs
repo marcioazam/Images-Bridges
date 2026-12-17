@@ -4,16 +4,14 @@
 
 use super::{
     agent::{AgentReport, Setup, SlashProbe, CONFIRM_ASKED},
+    grid::{new_ids, Outcome, Tracker},
     options::FlowOptions,
     selectors::{script, Target, COMPOSER_CSS},
     settings::SettingsState,
     upload::stage_references,
     LOGIN_REQUIRED,
 };
-use crate::browser::{
-    human::{Wheel, WheelState},
-    BrowserSession,
-};
+use crate::browser::BrowserSession;
 use crate::chatgpt::{composer_holds, copy_to_output, save_all, selectors::Strategy, SavedImage};
 use crate::telemetry::{
     artifacts,
@@ -21,7 +19,11 @@ use crate::telemetry::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{fs, path::Path, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::time::{sleep, timeout_at, Instant};
 use tracing::{info, warn};
 
@@ -29,24 +31,21 @@ const LOGIN_WAIT: Duration = Duration::from_secs(25);
 const LOGIN_POLL: Duration = Duration::from_millis(500);
 /// Polls in a row on a sign-in page before failing early.
 const SIGNIN_POLLS: u32 = 3;
-const SETTLE_GAP: Duration = Duration::from_millis(700);
-const SETTLE_MAX: Duration = Duration::from_secs(10);
 const STEP_WAIT: Duration = Duration::from_secs(10);
 const CLEAR_WAIT: Duration = Duration::from_secs(4);
 const TYPE_WAIT: Duration = Duration::from_secs(3);
 const SEND_ENABLE_WAIT: Duration = Duration::from_secs(8);
 /// No sign of a send this long after the click: Enter, once.
-const ENTER_AFTER: Duration = Duration::from_millis(2500);
+pub(super) const ENTER_AFTER: Duration = Duration::from_millis(2500);
 const SEND_CONFIRM_TOTAL: Duration = Duration::from_secs(12);
 const POLL: Duration = Duration::from_secs(1);
-/// Neither a pending tile nor a new image this long after the send: nothing is generating.
-const START_GRACE: Duration = Duration::from_secs(45);
 /// No tile this long after an agent-mode send: a confirmation request in the conversation fails it.
 const CONFIRM_AFTER: Duration = Duration::from_secs(3);
-/// Polls in a row with no pending tile before a partial result is returned.
-const IDLE_POLLS: u32 = 3;
 const MAX_POLL_ERRORS: u32 = 5;
 const FAILURE_MAX_CHARS: usize = 400;
+/// Safety net (stage 2d): a downloaded image byte-identical to one of this call's references.
+const REFERENCE_ECHO: &str =
+    "o Flow devolveu a própria referência como imagem gerada; nada foi baixado como resultado";
 
 /// Result of one call: the project URL and the images saved under `out/` (and `output_dir`).
 #[derive(Debug)]
@@ -69,21 +68,6 @@ struct PageState {
     signin: bool,
 }
 
-/// What the composer and the grid show; `ids` in grid order. `pending` = tiles still generating
-/// (`N%`) or waiting in the queue ("Na fila"); a tile with neither, no image and failure text is
-/// in `failures`.
-#[derive(Debug, Deserialize, Clone, Default)]
-pub(super) struct GridState {
-    pub ids: Vec<String>,
-    pub titles: Vec<String>,
-    pub pending: usize,
-    pub progress: Option<u32>,
-    pub failures: Vec<String>,
-    pub snackbar: Option<String>,
-    pub composer_text: String,
-    pub chips: usize,
-}
-
 const PAGE_STATE: &str = r#"const signin = location.hostname === 'accounts.google.com' || location.pathname.startsWith('/about') || [...document.querySelectorAll('a, button')].some((e) => visible(e) && /^(sign in|fazer login|entrar|login)$/i.test(text(e)));"#;
 
 fn page_state_script() -> String {
@@ -93,128 +77,24 @@ fn page_state_script() -> String {
     ))
 }
 
-/// Tiles in grid order. A failed tile has no image and an error text; the snackbar is read too.
-/// The status (`N%`, queue, failure) is read from the tile minus its prompt (`.subtitle`): the
-/// words the user typed are never progress or failure. A queued tile has two signs (css and
-/// text/aria): `flow-pending-tile`/`.queued`/the cancel button, or "Na fila"/"Queued"/"In queue".
-fn grid_state_script() -> String {
-    script(&format!(
-        r#"const tiles = [...document.querySelectorAll('flow-image-tile')];
-const status = (tile) => {{ const c = tile.cloneNode(true); c.querySelectorAll('.subtitle').forEach((e) => e.remove()); return text(c); }};
-const ids = [], titles = [], failures = [];
-let pending = 0, progress = null;
-for (const tile of tiles) {{
-  const img = tile.querySelector('img[data-media-id]');
-  if (img) {{ ids.push(img.dataset.mediaId); titles.push(norm(tile.querySelector('.footer-title')?.textContent)); continue; }}
-  const words = status(tile);
-  const percent = words.match(/(\d{{1,3}})\s?%/);
-  if (percent) {{ pending += 1; progress = Math.max(progress || 0, Number(percent[1])); continue; }}
-  if (/falh|erro|não foi possível|não é possível|failed|error|couldn|unable|polític|policy|viol|insegur|unsafe/i.test(words)) {{ failures.push(words); continue; }}
-  if (tile.querySelector('flow-pending-tile, .queued, .cancel-button, button[aria-label="Cancelar"], button[aria-label="Cancel"]') || /\b(na fila|queued|in queue)\b/i.test(words)) pending += 1;
-}}
-const bar = firstVisible('mat-snack-bar-container, .mat-mdc-snack-bar-container, [role=alert], [role=status]');
-const composer = firstVisible({composer});
-return {{ ids, titles, pending, progress, failures, snackbar: bar ? (norm(bar.innerText) || null) : null, composer_text: composer ? norm(composer.innerText) : '', chips: [...document.querySelectorAll('flow-image-ingredient-chip')].filter(visible).length }};"#,
-        composer = Value::from(COMPOSER_CSS)
-    ))
-}
-
-/// The first grid scrolled away from the top (new tiles are inserted there, and the virtual
-/// scroll only renders tiles near the viewport): how far, and the box to turn the wheel over.
-const GRID_SCROLL: &str = r#"const grid = [...document.querySelectorAll('cdk-virtual-scroll-viewport, .tiles-container')].find((v) => visible(v) && v.scrollTop > 0);
-if (!grid) return null;
-const b = grid.getBoundingClientRect();
-return { top: grid.scrollTop, wheel: { left: Math.max(0, b.left), top: Math.max(0, b.top), right: Math.min(innerWidth, b.right), bottom: Math.min(innerHeight, b.bottom), down: false } };"#;
-
-#[derive(Debug, Deserialize)]
-struct GridScroll {
-    top: f64,
-    wheel: Wheel,
-}
-
-/// Registered fallback (`scroll_fallback`) for when the wheel cannot bring the grid back to the
-/// top; the Flow path never runs it otherwise.
-const SCROLL_TOP: &str = "document.querySelectorAll('cdk-virtual-scroll-viewport, .tiles-container').forEach((v) => { v.scrollTop = 0; }); true";
-
-/// The ids of `state` that are neither in `baseline` nor uploads of this call (an upload
-/// tile is titled with its file name).
-pub(super) fn new_ids(state: &GridState, baseline: &[String], uploads: &[String]) -> Vec<String> {
-    state
-        .ids
-        .iter()
-        .zip(state.titles.iter().chain(std::iter::repeat(&String::new())))
-        .filter(|(id, title)| !baseline.contains(id) && !uploads.contains(title))
-        .map(|(id, _)| id.clone())
-        .collect()
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Outcome {
-    Continue,
-    Done(Vec<String>),
-    Failed(String),
-}
-
-/// Decides the end of the wait; `seen` = a pending tile or a new image showed up already.
-#[derive(Debug, Default)]
-pub(super) struct Tracker {
-    seen: bool,
-    idle: u32,
-}
-
-impl Tracker {
-    /// A pending tile or a new image showed up already.
-    pub(super) fn seen(&self) -> bool {
-        self.seen
-    }
-
-    pub(super) fn observe(
-        &mut self,
-        fresh: Vec<String>,
-        state: &GridState,
-        want: usize,
-        since_send: Duration,
-    ) -> Outcome {
-        if fresh.len() >= want {
-            return Outcome::Done(fresh);
-        }
-        if state.pending > 0 {
-            self.seen = true;
-            self.idle = 0;
-            return Outcome::Continue;
-        }
-        self.seen |= !fresh.is_empty();
-        let failure = state.failures.first().or(state.snackbar.as_ref());
-        if !self.seen {
-            return match failure {
-                Some(text) if since_send >= ENTER_AFTER => Outcome::Failed(text.clone()),
-                _ if since_send >= START_GRACE => {
-                    Outcome::Failed("o Flow não mostrou nenhuma geração".to_owned())
-                }
-                _ => Outcome::Continue,
-            };
-        }
-        self.idle += 1;
-        if self.idle < IDLE_POLLS {
-            Outcome::Continue
-        } else if fresh.is_empty() {
-            Outcome::Failed(
-                failure
-                    .cloned()
-                    .unwrap_or_else(|| "a geração terminou sem imagem".to_owned()),
-            )
-        } else {
-            Outcome::Done(fresh)
-        }
-    }
-}
-
 fn clip(text: &str) -> String {
     text.chars().take(FAILURE_MAX_CHARS).collect()
 }
 
 fn timeout_message(timeout: Duration) -> String {
     format!("timeout: a geração passou de {} s", timeout.as_secs())
+}
+
+/// One of `images` is byte-identical to one of this call's staged `references` (byte copies of the originals).
+fn echoes_a_reference(images: &[Vec<u8>], references: &[PathBuf]) -> Result<bool, String> {
+    for path in references {
+        let reference = fs::read(path)
+            .map_err(|error| format!("não consegui reler {}: {error}", path.display()))?;
+        if images.contains(&reference) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 impl BrowserSession {
@@ -329,11 +209,12 @@ impl BrowserSession {
         sent_agent: &mut Option<Setup>,
     ) -> Result<FlowGenerated, FlowError> {
         let steps = self.steps.clone();
+        let mut staged = Vec::new();
         let mut uploads = Vec::new();
         if !options.references.is_empty() {
             progress("enviando as imagens de referência…");
             crate::browser::ensure_private_dir(work_dir)?;
-            let staged = stage_references(&options.references, work_dir)?;
+            staged = stage_references(&options.references, work_dir)?;
             uploads = staged
                 .iter()
                 .filter_map(|path| path.file_name()?.to_str().map(str::to_owned))
@@ -379,7 +260,10 @@ impl BrowserSession {
             )
             .await?;
         let titles = fetched.iter().map(|one| one.suggested.clone()).collect();
-        let raw = fetched.into_iter().map(|one| one.bytes).collect();
+        let raw: Vec<_> = fetched.into_iter().map(|one| one.bytes).collect();
+        if echoes_a_reference(&raw, &staged)? {
+            return Err(FlowError::new(ErrorKind::Internal, REFERENCE_ECHO));
+        }
         let utc_ms = jiff::Timestamp::now().as_millisecond();
         let images = steps.time("save", || {
             let mut saved = save_all(&self.paths.out_dir, utc_ms, std::process::id(), raw)?;
@@ -508,46 +392,6 @@ impl BrowserSession {
         Ok(())
     }
 
-    pub(super) async fn grid_state(&self) -> Result<GridState, String> {
-        serde_json::from_value(self.evaluate(&grid_state_script()).await?)
-            .map_err(|error| format!("Could not read the Flow grid: {error}"))
-    }
-
-    /// Grid at the top and two equal readings `SETTLE_GAP` apart (late tiles are old ones); a
-    /// reused tab loaded long ago has no late tiles left, so one reading is enough.
-    async fn settled_baseline(&self) -> Result<Vec<String>, FlowError> {
-        self.scroll_grid_top().await?;
-        let end = Instant::now() + SETTLE_MAX;
-        let mut previous = self.grid_state().await?.ids;
-        if self.page_settled() {
-            return Ok(previous);
-        }
-        loop {
-            sleep(SETTLE_GAP).await;
-            let current = self.grid_state().await?.ids;
-            if current == previous || Instant::now() >= end {
-                return Ok(current);
-            }
-            previous = current;
-        }
-    }
-
-    /// Wheel steps over the grid until it is at the top; by script (registered) when the wheel
-    /// stops moving it.
-    async fn scroll_grid_top(&self) -> Result<(), FlowError> {
-        let mut wheel = WheelState::default();
-        loop {
-            let Some(grid) = self.flow_eval::<Option<GridScroll>>(GRID_SCROLL).await? else {
-                return Ok(());
-            };
-            let Some(turn) = wheel.turn(Some(grid.wheel), (0.0, grid.top)) else {
-                self.scroll_fallback("grid", SCROLL_TOP).await?;
-                return Ok(());
-            };
-            self.wheel_step(&turn).await?;
-        }
-    }
-
     async fn type_flow_prompt(&self, prompt: &str) -> Result<(), FlowError> {
         self.flow_click(&Target::Composer.find(), STEP_WAIT).await?;
         self.cdp()?
@@ -639,7 +483,7 @@ impl BrowserSession {
             errors = 0;
             let percent = state.progress.map(|p| format!(" {p}%")).unwrap_or_default();
             progress(&format!("gerando…{percent} {}s", sent.elapsed().as_secs()));
-            let fresh = new_ids(&state, baseline, uploads);
+            let fresh = new_ids(&state, baseline, uploads, want);
             match tracker.observe(fresh, &state, want, sent.elapsed()) {
                 // No tile yet in agent mode: a confirmation request is never given (ADR 0007).
                 Outcome::Continue
@@ -667,125 +511,32 @@ impl BrowserSession {
 mod tests {
     use super::*;
 
-    fn grid(ids: &[&str], pending: usize) -> GridState {
-        GridState {
-            ids: ids.iter().map(|id| (*id).to_owned()).collect(),
-            titles: ids.iter().map(|id| format!("title {id}")).collect(),
-            pending,
-            ..GridState::default()
-        }
-    }
-
-    #[test]
-    fn new_ids_skip_the_baseline_and_this_calls_uploads() {
-        let mut state = grid(&["n1", "u1", "old"], 0);
-        state.titles[1] = "ref-1-abcd1234.png".to_owned();
-        let fresh = new_ids(
-            &state,
-            &["old".to_owned()],
-            &["ref-1-abcd1234.png".to_owned()],
-        );
-        assert_eq!(fresh, vec!["n1".to_owned()]);
-        state.titles.clear();
-        assert_eq!(
-            new_ids(&state, &[], &[]).len(),
-            3,
-            "missing titles never panic"
-        );
-    }
-
-    #[test]
-    fn the_wait_ends_when_every_image_arrived() {
-        let mut tracker = Tracker::default();
-        let second = Duration::from_secs(1);
-        assert_eq!(
-            tracker.observe(vec![], &grid(&[], 2), 2, second),
-            Outcome::Continue
-        );
-        assert_eq!(
-            tracker.observe(vec!["a".into()], &grid(&["a"], 1), 2, second),
-            Outcome::Continue
-        );
-        assert_eq!(
-            tracker.observe(
-                vec!["a".into(), "b".into()],
-                &grid(&["a", "b"], 0),
-                2,
-                second
-            ),
-            Outcome::Done(vec!["a".into(), "b".into()])
-        );
-    }
-
-    #[test]
-    fn a_partial_result_returns_after_the_idle_polls() {
-        let mut tracker = Tracker::default();
-        let state = grid(&["a"], 0);
-        let t = Duration::from_secs(20);
-        assert_eq!(
-            tracker.observe(vec![], &grid(&[], 2), 2, t),
-            Outcome::Continue
-        );
-        for _ in 1..IDLE_POLLS {
-            assert_eq!(
-                tracker.observe(vec!["a".into()], &state, 2, t),
-                Outcome::Continue
-            );
-        }
-        assert_eq!(
-            tracker.observe(vec!["a".into()], &state, 2, t),
-            Outcome::Done(vec!["a".into()])
-        );
-    }
-
-    #[test]
-    fn failures_and_silence_end_the_wait() {
-        let mut failed = grid(&[], 0);
-        failed.failures = vec!["Falha na geração".to_owned()];
-        let mut tracker = Tracker::default();
-        assert_eq!(
-            tracker.observe(vec![], &failed, 1, Duration::from_secs(1)),
-            Outcome::Continue,
-            "too early to trust a failure text"
-        );
-        assert_eq!(
-            tracker.observe(vec![], &failed, 1, Duration::from_secs(3)),
-            Outcome::Failed("Falha na geração".to_owned())
-        );
-        let mut silent = Tracker::default();
-        assert_eq!(
-            silent.observe(vec![], &grid(&[], 0), 1, START_GRACE),
-            Outcome::Failed("o Flow não mostrou nenhuma geração".to_owned())
-        );
-        let mut ended = Tracker::default();
-        let mut snack = grid(&[], 0);
-        assert_eq!(
-            ended.observe(vec![], &grid(&[], 1), 1, Duration::ZERO),
-            Outcome::Continue
-        );
-        snack.snackbar = Some("Não foi possível gerar".to_owned());
-        for _ in 1..IDLE_POLLS {
-            assert_eq!(
-                ended.observe(vec![], &snack, 1, Duration::ZERO),
-                Outcome::Continue
-            );
-        }
-        assert_eq!(
-            ended.observe(vec![], &snack, 1, Duration::ZERO),
-            Outcome::Failed("Não foi possível gerar".to_owned())
-        );
-    }
-
     #[test]
     fn scripts_and_messages() {
         assert!(page_state_script().contains("accounts.google.com"));
-        let grid = grid_state_script();
-        assert!(grid.contains("flow-image-tile"));
-        assert!(grid.contains("flow-pending-tile") && grid.contains("na fila|queued|in queue"));
         assert_eq!(clip(&"x".repeat(900)).len(), FAILURE_MAX_CHARS);
         assert_eq!(
             timeout_message(Duration::from_secs(30)),
             "timeout: a geração passou de 30 s"
         );
+    }
+
+    #[test]
+    fn an_image_identical_to_a_reference_is_an_echo() {
+        let dir = tempfile::tempdir().unwrap();
+        let reference = dir.path().join("ref-1-0123abcd.png");
+        fs::write(&reference, b"reference bytes").unwrap();
+        let references = [reference];
+        let echo = vec![b"other".to_vec(), b"reference bytes".to_vec()];
+        assert_eq!(echoes_a_reference(&echo, &references), Ok(true));
+        assert_eq!(
+            echoes_a_reference(&[b"reference byte".to_vec()], &references),
+            Ok(false)
+        );
+        assert_eq!(echoes_a_reference(&echo, &[]), Ok(false), "no reference");
+        let missing = [dir.path().join("gone.png")];
+        assert!(echoes_a_reference(&echo, &missing)
+            .unwrap_err()
+            .starts_with("não consegui reler"));
     }
 }

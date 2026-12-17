@@ -142,6 +142,15 @@ options, closed}`: a legenda do gatilho, um clique de navegação que abre o pop
 (`options`: modelos, proporções, grupos; nada escolhido, HTML em `direct_settings.html`) e o fechamento conferido;
 popover que não fecha fecha o navegador quente. `trigger_hidden_after` diz se o gatilho sumiu com o chip ([registro](docs/2026-12-17-nanobanana-flow-agente-imagem.md#etapa-2b-ver-e-conferir-como-o-flow-mostra-o-image-escolhido-2026-12-17)).
 
+Com `check_ui`, `grid` traz a grade como a geração a vê, lida sem rolar e sem clicar
+([etapa 2d](docs/2026-12-17-nanobanana-flow-agente-imagem.md#etapa-2d-um-bloco-novo-só-conta-no-topo-da-grade-e-nunca-quando-é-upload-2026-12-17)):
+- `top`: nenhuma grade está rolada;
+- `pending`: os blocos pendentes;
+- `tiles`: por bloco pronto, `index` (posição no DOM), `staged_upload` (título com nome de referência do bridge) e
+  `redo` (`true`, `false` ou `null` sem hotbar).
+
+Nunca traz id, título ou URL. Se a leitura falhar, `grid` vira `{error}` e o resto do `check_ui` segue.
+
 ## Prompts MCP
 
 | Prompt | Argumentos | Faz |

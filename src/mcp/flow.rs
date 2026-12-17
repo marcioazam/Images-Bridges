@@ -142,7 +142,7 @@ pub struct NanoBananaOutput {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct NanoBananaStatusArgs {
     #[schemars(
-        description = "true abre o Chrome no Xvfb, carrega o projeto do Flow e diz que estratégia acha cada elemento, mais os modelos, proporções e opções que a UI oferece agora; abre o painel de configurações e, no compositor do agente, o diálogo de configurações do agente para ler (campo agent), mas não seleciona, não digita e não envia. Falha com `ocupado` se uma geração usa o perfil. Padrão false."
+        description = "true abre o Chrome no Xvfb, carrega o projeto do Flow e diz que estratégia acha cada elemento, mais os modelos, proporções e opções que a UI oferece agora; abre o painel de configurações e, no compositor do agente, o diálogo de configurações do agente para ler (campo agent), e lê a grade sem rolar nem clicar (campo grid: top, pending e, por bloco pronto, index, staged_upload e redo, sem id, título ou URL), mas não seleciona, não digita e não envia. Falha com `ocupado` se uma geração usa o perfil. Padrão false."
     )]
     pub check_ui: Option<bool>,
     #[schemars(
@@ -173,6 +173,10 @@ pub struct NanoBananaStatus {
     /// `image_command` with `probe_image_command` (`{clicked, states, took, cleared}`, else null)
     /// and `artifacts_dir`; null unless `check_ui` ran and the agent composer is on the page.
     pub agent: Option<Value>,
+    /// The grid as the generation sees it (stage 2d), read only: `{top, pending, tiles: [{index, staged_upload,
+    /// redo}]}` per rendered image tile, never an id, a title or a URL; `{error}` when the read failed; null unless
+    /// `check_ui` ran.
+    pub grid: Option<Value>,
     /// The browser kept open between calls (ADR 0012), read without the profile lock.
     pub warm_browser: WarmBrowser,
 }
@@ -337,7 +341,7 @@ impl Bridge {
     }
 
     #[tool(
-        description = "Estado do NanoBanana, só leitura: projeto configurado, Xvfb, perfil do Flow, lock, login conhecido, última chamada e contagem de 24 h. check_ui: true abre o projeto no Xvfb e devolve a estratégia de cada elemento e as opções ao vivo (modelos, proporções, resolução, raciocínio, quantidade, créditos) e, no compositor do agente do Flow, o diálogo de configurações do agente e o sub-painel \"Padrões de imagem\" (agent, agent.image_defaults; options sai dele), sem escolher nada, sem digitar e sem gerar. probe_commands: true (só com check_ui) digita apenas um `/` para ler os comandos sugeridos e o apaga; probe_image_command: true (só com os dois) clica no /image desse popup, lê como o compositor o mostra (agent.image_command) e limpa, sem enviar. Use antes de diagnosticar falhas.",
+        description = "Estado do NanoBanana, só leitura: projeto configurado, Xvfb, perfil do Flow, lock, login conhecido, última chamada e contagem de 24 h. check_ui: true abre o projeto no Xvfb e devolve a estratégia de cada elemento e as opções ao vivo (modelos, proporções, resolução, raciocínio, quantidade, créditos) e, no compositor do agente do Flow, o diálogo de configurações do agente e o sub-painel \"Padrões de imagem\" (agent, agent.image_defaults; options sai dele), e a grade como a geração a vê (grid: top, pending, tiles com index, staged_upload e redo; sem id, título ou URL; {error} se a leitura falhar), sem rolar, sem escolher nada, sem digitar e sem gerar. probe_commands: true (só com check_ui) digita apenas um `/` para ler os comandos sugeridos e o apaga; probe_image_command: true (só com os dois) clica no /image desse popup, lê como o compositor o mostra (agent.image_command) e limpa, sem enviar. Use antes de diagnosticar falhas.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<NanoBananaStatus>()
     )]
@@ -376,6 +380,7 @@ impl Bridge {
             project_url: self.config.flow_url.clone(),
             options: None,
             agent: None,
+            grid: None,
             warm_browser: warm_browser(),
         };
         if check_ui {
@@ -401,6 +406,7 @@ impl Bridge {
                     output.options =
                         Some(map["options"].clone()).filter(|options| !options.is_null());
                     output.agent = Some(map["agent"].clone()).filter(|agent| !agent.is_null());
+                    output.grid = Some(map["grid"].clone()).filter(|grid| !grid.is_null());
                     // The check launched or reused the browser and left it warm: read it again.
                     output.warm_browser = warm_browser();
                 }
@@ -517,6 +523,9 @@ mod tests {
             project_url: Some("https://flow.google.com/project/p".into()),
             options: Some(serde_json::json!({"models": ["Nano Banana 3"]})),
             agent: Some(serde_json::json!({"mode": "Padrão", "closed": true, "commands": null})),
+            grid: Some(serde_json::json!({"top": true, "pending": 0, "tiles": [
+                {"index": 0, "staged_upload": true, "redo": false}
+            ]})),
             warm_browser: WarmBrowser {
                 open: true,
                 idle_seconds: Some(12),
@@ -538,11 +547,12 @@ mod tests {
                 idle_limit_seconds: 0,
             },
             agent: None,
+            grid: None,
             ..status
         };
         let value = serde_json::to_value(&closed).unwrap();
         assert!(value["warm_browser"]["idle_seconds"].is_null());
-        assert!(value["agent"].is_null());
+        assert!(value["agent"].is_null() && value["grid"].is_null());
         assert_matches_schema(&value, &schema, "$");
     }
 
