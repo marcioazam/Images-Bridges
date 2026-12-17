@@ -51,6 +51,12 @@ textos de erro com prefixo estável), os subcomandos e as variáveis `AZAM_IMAGE
   Prefixo novo, `error_kind` `no_image`: `o agente do Flow pediu confirmação antes de gerar; o bridge não confirma`.
   A transcrição vai para `agent_transcript.txt` na pasta de artefatos da chamada. A dica de "a ponte ainda não gera
   nesse modo" saiu.
+- NanoBanana: etapa 2b do compositor do agente ([registro](docs/2026-12-17-nanobanana-flow-agente-imagem.md)). Uma
+  falha antes do envio no modo agente (`/image` ou prompt) salva `composer.html` e põe o estado da caixa no detalhe
+  antes do Escape e do apagar (kind e prefixo iguais). O `/image` escolhido também conta como elemento novo da caixa
+  com "image"/"imagem". Entrada nova `probe_image_command` do `nanobanana_status` (só com `check_ui` e
+  `probe_commands`): clica no `/image`, lê o compositor três vezes e limpa; campo aditivo `agent.image_command`
+  (`clicked`, `states`, `took`, `cleared`) e `image_command.html`. O fixture copia o "Padrões de imagem" real.
 
 ### Changed
 

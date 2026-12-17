@@ -18,6 +18,7 @@ use tokio::{sync::broadcast, time::timeout_at, time::Instant};
 
 #[cfg(test)]
 pub use agent::AgentReport;
+pub use agent::SlashProbe;
 pub use generate::FlowGenerated;
 pub use options::{validate as validate_options, FlowOptions, RawFlowOptions};
 #[cfg(test)]

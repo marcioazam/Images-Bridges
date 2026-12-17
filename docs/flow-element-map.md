@@ -184,13 +184,26 @@ comando direto `/image` desde a etapa 2 ([registro](2026-12-17-nanobanana-flow-a
   `artifacts/check-<uuid>/` (`agent_settings.html`, `commands.html`).
 - **`check_ui` (etapa 2):** depois do diálogo, abre "Padrões de imagem", lê título, controles e grupos
   (`agent.image_defaults`), sai e fecha; `options` sai desse sub-painel. HTML em `image_defaults.html`.
+- **"Padrões de imagem"** (visto, `check_ui` 2026-12-17T03:12Z): `mat-dialog` separado `flow-settings-dialog`
+  ("Configurações", `h2.settings-title`, `button[aria-label=Fechar]`, abas Geral/Agente/Memória/Avatar,
+  `button[aria-label=Voltar]`, `h3.defaults-title`); `flow-radio-group[role=radiogroup][aria-label=Modelo]` com
+  `label.radio-option`; `flow-aspect-ratio-menu button[aria-label="Proporção: 16:9"]` (menu de 14 `menuitemradio`);
+  `flow-toggles` "Número de respostas" (x1–x4), "Resolução" (1k, 2k), "Nível de raciocínio" (Baixo, Médio, Alto).
+- **Caixa do compositor do agente** (vista no `dom.html` de 2026-12-17): `flow-creative-agent-prompt-box > … >
+  flow-base-prompt-box > … > div.prompt-top-row > flow-rich-text-editor.prompt-input` com
+  `span.prosemirror-placeholder`, `div.prosemirror-editor > div.ProseMirror[role=textbox]` e espelho oculto
+  `div[hidden] > span > span.leading-items` (vazio); `div.bottom-controls` com `flow-add-menu`,
+  `flow-agent-settings-popover` e `button[aria-label="Iniciar geração"]` (desabilitado vazio). **Não visto:** como o
+  `/image` escolhido aparece; a etapa 2b aceita chip, texto inicial ou elemento novo da caixa com "image"/"imagem"
+  (`src/flow/agent/composer.rs`) e a sonda `probe_image_command` lê isso sem enviar.
 - **Geração nesse modo** (`agent_settings` na tela e `settings` ausente ou escondido; com o gatilho visível vale o
   caminho antigo):
   1. preparo de sempre (tour, modal, composer vazio) e referências pelo upload de sempre;
   2. diálogo → "Padrões de imagem" → modelo, proporção, quantidade (resolução e raciocínio só se o painel tiver);
      clique só quando difere, conferido depois; sai, fecha e confere a `.defaults-row-caption`;
   3. `/` no editor, espera o listbox e clica no `/image` exato (nunca Enter); confere listbox fechado e `/image` como
-     chip ou texto inicial (``elemento `image_command` …`` se não);
+     chip, texto inicial ou elemento novo da caixa (etapa 2b); se não, ``elemento `image_command` …`` com o estado da
+     caixa no detalhe e `composer.html` salvo antes do Escape e do apagar;
   4. prompt literal (`Input.insertText`, cursor no fim); confere o texto todo (espaços normalizados, depois do
      `/image`) e o número de chips de referência;
   5. "Iniciar geração": daqui em diante conta como enviado (ADR 0007);

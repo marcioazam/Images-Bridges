@@ -130,7 +130,10 @@ Só leitura: os campos do `bridge_status` para o perfil do Flow, mais `configure
 fechado com Escape) e a pasta de artefatos; `options` sai desse sub-painel (com `counts`, `resolutions`,
 `reasoning_levels`) ou `null` quando não dá para mapear. `probe_commands: true` (só com `check_ui`) digita apenas um
 `/` no editor, lê os comandos sugeridos em `agent.commands` e apaga o `/`, sem Enter nem envio
-([registro](docs/2026-12-16-nanobanana-flow-redesenhado.md)).
+([registro](docs/2026-12-16-nanobanana-flow-redesenhado.md)). `probe_image_command: true` (só com `check_ui` e
+`probe_commands`) clica uma vez no `/image` desse popup, lê o compositor em ~0,3, 1,5 e 4 s e limpa: sai em
+`agent.image_command` (`clicked`, `states`, `took`, `cleared`) e `image_command.html`, sem Enter, sem outro comando e
+sem envio ([registro](docs/2026-12-17-nanobanana-flow-agente-imagem.md#etapa-2b-ver-e-conferir-como-o-flow-mostra-o-image-escolhido-2026-12-17)).
 
 ## Prompts MCP
 

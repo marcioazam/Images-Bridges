@@ -3,6 +3,7 @@
 //! `inspect` is the read-only map behind `nanobanana_status` with `check_ui`.
 
 use super::{
+    agent::SlashProbe,
     options::FlowOptions,
     selectors::{aspect_item, model_item, radio, Find, Target},
 };
@@ -232,10 +233,11 @@ impl BrowserSession {
     /// Read-only map: strategy per element and the live options. Opens the popover and its
     /// two menus to read them; with the agent composer, `agent` is its probe (`probe_agent`) and,
     /// without the trigger, `options` come from its "Padrões de imagem" (null when unmappable).
-    /// Selects nothing and sends nothing; types only the `/` of `probe_commands`, then erases it.
+    /// Selects nothing and sends nothing; types only the `/` of `probe_commands`, then erases it
+    /// (with `probe_image_command`, clicks `/image` from its popup and cleans up).
     pub async fn inspect_flow(
         &self,
-        probe_commands: bool,
+        probe: SlashProbe,
         state_dir: Option<&Path>,
     ) -> Result<Value, FlowError> {
         let mut elements = Map::new();
@@ -281,7 +283,7 @@ impl BrowserSession {
         let mut options = options?;
         let mut agent = Value::Null;
         if found.contains(&Target::AgentSettings) {
-            let (probe, mapped) = self.probe_agent(probe_commands, state_dir).await?;
+            let (probe, mapped) = self.probe_agent(probe, state_dir).await?;
             agent = probe;
             // Agent mode (no settings trigger): the live options come from "Padrões de imagem".
             if !found.contains(&Target::Settings) {

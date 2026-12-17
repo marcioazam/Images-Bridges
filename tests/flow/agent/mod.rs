@@ -11,6 +11,8 @@ use serde_json::{json, Value};
 use serial_test::serial;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
+mod command;
+
 const PROMPT: &str = "um farol na neblina,   ao amanhecer: \"luz âmbar\"";
 
 /// Mode bits of `path`.
@@ -67,8 +69,9 @@ fn agent_mode_generates_through_the_image_command_with_the_prompt_literal() {
     assert_eq!(structured["model"], "Nano Banana 2.1", "{structured}");
     assert_eq!(structured["aspect_ratio"], "9:16");
     assert_eq!(structured["count"], 3);
-    // The defaults have no reasoning control: the default is skipped and reported null.
-    assert!(structured["reasoning"].is_null(), "{structured}");
+    // The real defaults (check_ui, 2026-12-17T03:12Z) have "Nível de raciocínio": the default high is set; 2.1 has
+    // no 1k/2k, so no resolution is asked and it is reported null.
+    assert_eq!(structured["reasoning"], "high", "{structured}");
     assert!(structured["resolution"].is_null(), "{structured}");
     assert_eq!(structured["media_ids"].as_array().unwrap().len(), 3);
     assert_eq!(structured["images"].as_array().unwrap().len(), 3);
@@ -97,7 +100,7 @@ fn agent_mode_generates_through_the_image_command_with_the_prompt_literal() {
 
     assert!(of_kind(&records, "forbidden").is_empty(), "{records:?}");
     let picked = choices(&records);
-    for wanted in ["🍌 Nano Banana 2.1", "9:16 Stories", "3"] {
+    for wanted in ["🍌 Nano Banana 2.1", "9:16 Stories", "x3"] {
         assert!(
             picked.iter().any(|target| target == wanted),
             "{wanted} in {picked:?}"
@@ -120,27 +123,23 @@ fn agent_mode_generates_through_the_image_command_with_the_prompt_literal() {
 #[test]
 #[ignore = "requer Chrome + Xvfb (DISPLAY)"]
 #[serial]
-fn an_explicit_resolution_the_image_defaults_lack_fails_before_send() {
+fn an_explicit_resolution_is_set_in_the_real_image_defaults() {
+    // Stage 2 expected this to fail before send (the invented sub-panel had no resolution); the real one
+    // (check_ui, 2026-12-17T03:12Z) offers 1k and 2k. The "not offered" message stays a unit test of `panel`.
     let (home, mut client) = flow_session("mode=ok&agent=1");
     let ((outcome, sent), records) = inputs_during(|| {
         sends_during(|| {
             nanobanana(
                 &mut client,
-                json!({"prompt": "um gato", "resolution": "2k"}),
+                json!({"prompt": "um gato", "resolution": "1k"}),
             )
         })
     });
-    assert_eq!(error_kind(&outcome), "element_not_found");
-    let text = outcome.text();
-    assert!(
-        text.starts_with("elemento `resolution` não encontrado no Flow"),
-        "{text}"
-    );
-    assert!(
-        text.contains("Padrões de imagem") && text.contains("modelo"),
-        "lists what is offered: {text}"
-    );
-    assert!(sent.is_empty(), "nothing sent: {sent:?}");
+    assert!(!outcome.is_error(), "{}", outcome.text());
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["res"], "1k", "{sent:?}");
+    assert_eq!(outcome.result["structuredContent"]["resolution"], "1k");
+    assert!(choices(&records).iter().any(|target| target == "1k"));
     assert!(of_kind(&records, "forbidden").is_empty(), "{records:?}");
     drop(client);
     assert_no_process_with(&flow_profile(&home));

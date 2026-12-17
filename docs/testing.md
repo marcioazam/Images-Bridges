@@ -26,8 +26,11 @@ fundo da tela inteira que toma o ponteiro e um cartão `role=dialog aria-modal=t
 com `modal_esc=0`. Toda tecla Escape também vai ao `/__input` (`kind: key`). O compositor do agente (2026-12-16) vem com `agent=1`:
 gatilho antigo oculto, sem o switch do agente, editor com o rótulo novo e `button.agent-settings-button`; o diálogo
 dele (três seções) e o popup do `/` (`/image`, `/video`, `/animate`) copiam a estrutura real lida em 2026-12-17. São
-**inventados**: o sub-painel "Padrões de imagem" (menus "Modelo" e "Proporção", rádios "Saídas", sem resolução), o
-chip `/image`, a conversa e a resposta do agente. Clique proibido (toggles de confirmação, Mode, "Gerar" da conversa)
+**reais** também o diálogo "Configurações" de "Padrões de imagem" (`check_ui` 2026-12-17T03:12Z: abas, Voltar, rádio
+Modelo, menu Proporção de 14, x1–x4, 1k/2k, Baixo/Médio/Alto) e o placeholder e o espelho `.leading-items` do editor.
+São **inventados**: o popover seguir aberto atrás desse diálogo, a forma do `/image` escolhido (`cmd=lead` chip no
+começo do editor, padrão; `cmd=pill` pill `span.leading-items` fora do editor com ícone "image", "Imagem" e
+"Remover"; `cmd=none` o `/` some e nada aparece; `cmd=open` a lista fica), a conversa e a resposta do agente. Clique proibido (toggles de confirmação, Mode, "Gerar" da conversa)
 grava `window.__clicked` e `forbidden` no `/__input`; escolha grava `choice`. `agent_confirm=1` faz o agente pedir
 confirmação em vez de gerar; `agent_cmds=noimage` tira o `/image` do popup. Cada envio aceito manda as configurações vistas pela página em
 `/__sent?d=<json>` (`SENT_PAYLOADS`), e os testes conferem modelo, proporção, grupos, modo, agente e chips no que

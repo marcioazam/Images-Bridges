@@ -223,3 +223,100 @@ viraram `Stop::error` e `caption_mismatch`, com teste unitário. Rodado com o `T
 7. **A transcrição:** a conversa real pode não estar em `flow-agent-conversation`/`[role=log]`; aí
    `agent.transcript` sai `null` e `messages` vazio, sem afetar a geração.
 8. Pendência herdada: o `elements.json` dos artefatos do Flow segue com seletores do GPT.
+
+## Etapa 2b: ver e conferir como o Flow mostra o `/image` escolhido (2026-12-17)
+
+### Evidência (em palavras; sem URL, ID de projeto ou conta)
+
+- **Primeira chamada real com a etapa 2** (2026-12-17T03:13Z): falhou antes do envio em 29 s, `element_not_found`,
+  ``elemento `image_command` não encontrado no Flow (o comando /image não ficou no compositor); nada foi enviado``.
+  Passos: `settings` 10,2 s OK (o "Padrões de imagem" real ficou em Nano Banana 3, 3:4, x2, 2k, Alto, e a legenda
+  conferiu), `attach` 12,6 s OK, `command` 5,7 s falhou, `send: null`. O `/` abriu a lista com `/image`, o clique foi
+  dado e em 4 s o `took` nunca ficou verdadeiro.
+- **A evidência se perdeu:** a falha apertava Escape e limpava o compositor antes de `artifacts::capture`; o
+  `dom.html` mostra o editor vazio.
+- **Compositor real** (lido nesse `dom.html` só para conferir seletores): o editor fica em
+  `flow-creative-agent-prompt-box > … > flow-base-prompt-box > … > div.prompt-top-row > flow-rich-text-editor.prompt-input`,
+  com `span.prosemirror-placeholder`, `div.prosemirror-editor > div.ProseMirror[role=textbox]` e um espelho oculto
+  `div[hidden] > span > span.leading-items`, vazio (provável casa de chips, não confirmado). `div.bottom-controls`
+  tem `flow-add-menu`, o gatilho antigo escondido, `flow-agent-settings-popover` e
+  `button[aria-label="Iniciar geração"]`, desabilitado com o editor vazio.
+- **"Padrões de imagem" real** (`check_ui`, 2026-12-17T03:12Z, `image_defaults.html`, sem URL): um `mat-dialog`
+  separado, `flow-settings-dialog`, título "Configurações" (`h2.settings-title`), `button[aria-label=Fechar]`, abas
+  Geral, Agente (selecionada), Memória e Avatar, `section[role=tabpanel]` com `button[aria-label=Voltar]` e
+  `h3.defaults-title`; `flow-radio-group[role=radiogroup][aria-label=Modelo]` com 4 `label.radio-option` (Pro com
+  "Disponível até 22 de dez.", 2 Lite, 2.1 e 3, selecionado); `button[aria-label="Proporção: 16:9"]` com menu de 14
+  `menuitemradio`; `flow-toggles` "Número de respostas" (x1–x4), "Resolução" (1k, 2k) e "Nível de raciocínio"
+  (Baixo, Médio, Alto). A etapa 2 já mapeava esse painel certo.
+
+### Decisão (lead, 2026-12-17; o dono delegou)
+
+Buscar a evidência que falta sem gerar e aceitar a forma real do comando; nada envia sem a conferência passar. Clicar
+o `/image` é conteúdo do compositor e é reversível: vale numa sonda opt-in que limpa depois. "Confirmar antes de
+gerar", "Mode" e qualquer confirmação do agente seguem intocados.
+
+### Implementação
+
+- **Evidência antes da limpeza** (`src/flow/agent/composer.rs`, `with_evidence`): quando `choose_image_command` ou
+  `type_agent_prompt` falham, antes de qualquer Escape ou apagar, o `outerHTML` do
+  `flow-creative-agent-prompt-box` (senão `flow-base-prompt-box`) vai para `composer.html` na pasta de artefatos da
+  chamada (URLs removidas, 0600, ≤ 200 KB pelo `save_call_text`), e o detalhe entre parênteses ganha
+  `estado: lista aberta sim|não; editor "…"; leading-items "…"; fora do editor: …` (texto do editor ≤ 80, até 10
+  elementos visíveis da caixa fora do editor com tag, classe, texto e aria-label ≤ 40 cada). Kind e prefixo iguais;
+  a pasta é a mesma do `capture` (que segue rodando depois).
+- **Uma detecção** (`composer.rs`, `Commands::took`): `took` = listbox fechado E (chip OU lead OU new_item). `new_item`
+  = elemento visível dentro da caixa, fora do editor e de qualquer listbox/menu/diálogo/overlay, que não estava no
+  retrato de assinaturas (tag, classe, texto próprio, aria-label) tirado logo antes do clique, e cujo texto próprio,
+  aria-label ou ligadura de `mat-icon` é `/image` ou a palavra "image"/"imagem" (sem diferenciar maiúsculas). Os
+  scripts só leem: nada é escrito no DOM do Flow. A geração usa essa regra; se der falso, falha antes do envio com a
+  evidência acima.
+- **Sonda** (`src/flow/agent/probe.rs`): entrada nova `probe_image_command` do `nanobanana_status`, só com
+  `check_ui: true` e `probe_commands: true` (senão
+  `nanobanana_status probe_image_command (validation): probe_image_command só vale com check_ui: true e probe_commands: true`).
+  Depois da leitura do `/`, um clique no `/image` (o finder da geração), leituras em 0,3, 1,5 e 4 s, `image_command.html`
+  com a caixa na última leitura, depois Escape, o apagar de sempre e, se ainda houver chip ou pill, o próprio botão de
+  remover (senão um Backspace no editor vazio); confere editor vazio, comando ausente e envio desabilitado. Saída
+  `agent.image_command` = `{clicked, states: [{at_ms, box, open, took, chip, lead, new_item, editor_text,
+  editor_html (≤ 2 KB), leading, placeholder, outside, send_disabled, images}], took, cleared}`; sem `/image` no popup,
+  `clicked: false`. `cleared: false` fecha o navegador quente, como o diálogo que não fecha.
+- **Fixture:** o sub-painel inventado saiu; o "Configurações" copia o real (marcado REAL 2026-12-17T03:12Z). São
+  inventados: o popover do agente seguir aberto atrás dele, "Voltar"/"Fechar" voltarem ao popover, todos os grupos em
+  todo modelo e a forma do comando escolhido: `cmd=lead` (padrão, o chip de antes), `cmd=pill` (`span.leading-items`
+  novo fora do ProseMirror com `mat-icon` "image", "Imagem" e botão "Remover"), `cmd=none` (o `/` some e nada aparece),
+  `cmd=open` (a lista fica). O editor ganhou o placeholder e o espelho oculto `.leading-items` reais.
+
+### Contratos de teste alterados (antigo → novo, pela evidência real acima)
+
+- `check_ui_reads_the_image_defaults_sub_panel_without_choosing`: título "Padrões de imagem" → "Configurações" (o
+  primeiro heading do diálogo real); modelo `menu` → `radiogroup`; quantidades "1".."4" → "x1".."x4"; `resolutions` e
+  `reasoning_levels` `null` → `["1k","2k"]` e `["Baixo","Médio","Alto"]`; cliques 4 → 3 e Escapes 4 → 3 (um menu só).
+- `probe_commands_reads_the_slash_popup_and_leaves_the_editor_empty`: Escapes 5 → 4 (um menu só).
+- `agent_mode_generates_…`: `reasoning` `null` → `"high"` (o painel real tem "Nível de raciocínio"); escolha "3" →
+  "x3".
+- `an_explicit_resolution_the_image_defaults_lack_fails_before_send` → `an_explicit_resolution_is_set_in_the_real_image_defaults`:
+  o painel real oferece 1k/2k, então `resolution: "1k"` é aplicada e enviada; a mensagem "não oferecido" segue no
+  teste unitário `panel::errors_name_the_dimension_and_what_is_offered`.
+
+### TDD
+
+- **Vermelho** (código da `main` `0b031ea` exportado por `git archive` em `/tmp/bridge-agent2b/base`, com o fixture e
+  os testes novos): `--test flow -- --ignored agent:: check_ui probe_`: 10 ok, 5 falhas.
+  `a_pill_outside_the_editor_counts_as_the_chosen_command` e `cmd=none` falham com
+  ``elemento `image_command` não encontrado no Flow (o comando /image não ficou no compositor); nada foi enviado``
+  (sem estado nem `composer.html`); a sonda: `lead: null` em `image_command.took`; os dois testes antigos de agente
+  falham pela evidência real (`reasoning` "high" e 2k aplicado).
+- **Verde:** os mesmos 15 passam com a mudança. `scripts/gate.sh coverage` (Xvfb `:94`, `--include-ignored --skip
+  live_`), `exit=0`: unit 236, contrato 44, `flow` 69 (com os 4 novos), demais suítes verdes; todos os arquivos de
+  `src/` ≥ 80%. Tocados: `agent/command.rs` 86,57%, `agent/composer.rs` 98,65%, `agent/probe.rs` 89,36%,
+  `agent/mod.rs` 93,63%, `agent/panel.rs` 90,43%, `flow/generate.rs` 90,86%, `flow/settings.rs` 95,47%,
+  `flow/mod.rs` 97,92%, `flow/selectors/agent.rs` 88,74%, `mcp/flow.rs` 97,94%. `cargo fmt --check` e os dois
+  `cargo clippy … -D warnings` (todas as features, sem default) limpos.
+
+### Riscos (o que a sonda real testa, nesta ordem)
+
+1. O comando aparece como elemento novo na caixa, fora do editor, com texto, aria-label ou ícone "image"/"imagem"; se
+   aparecer só como mudança de placeholder ou de atributo de um elemento que já existia, `took` sai falso (a sonda
+   mostra o estado para ajustar).
+2. O chip/pill tem botão próprio de remover reconhecível (remover/apagar/fechar/close); senão vale o Backspace no
+   editor vazio, que pode não removê-lo: aí `cleared: false` e o navegador fecha.
+3. Escape fecha a lista sem desfazer o comando; o apagar de sempre não apaga anexos.
