@@ -34,7 +34,14 @@
      answer after the send. `direct_trigger=hidden`: the trigger stays hidden after the chip. `direct_mode=none`: the
      direct popover has no Imagem/Vídeo radio. `deliver=wrong`: a send delivers one 21:9 image whatever was set.
      `agent_confirm=1`: after the send the agent asks for confirmation instead of generating. `agent_cmds=noimage`: the
-     `/` popup has no `/image`. Generated images are named `<uuid>-r<w>x<h>` (their ratio; the server sizes them). -->
+     `/` popup has no `/image`. Generated images are named `<uuid>-r<w>x<h>` (their ratio; the server sizes them).
+     Tile hotbars (REAL, dom.html of 2026-12-16): a generated tile has "Reutilizar comando" (`redo`), an upload has not.
+     `stale_upload=1` (DERIVED from the real failure of 2026-12-17T06:54Z): the grid is virtual and an old upload
+     (`ref-1-0123abcd.png`, no `redo`, no download-size menu) sits outside its rendered window until the send, then
+     enters the DOM below the baseline tiles; the real tile still arrives at the head. `deliver=echo` (INVENTED,
+     negative case): the only new tile, at the head and with `redo`, shows and downloads this call's own uploaded
+     reference (its bytes). `old_upload=1`: an earlier call's upload (`ref-1-89abcdef.png`, no `redo`) at the head of
+     the grid from the load, as in the real grid. -->
 <style>
   body { font-family: sans-serif; margin: 0; }
   cdk-virtual-scroll-viewport { display: block; height: 420px; overflow: auto; padding: 8px; }
@@ -450,11 +457,14 @@
   $('composer').addEventListener('input', render);
   $('clear').addEventListener('click', () => { $('composer').textContent = ''; $('chips').innerHTML = ''; render(); });
 
-  // Grid: old tiles show up late (the baseline must wait for them).
-  function tile(id, title, src) {
+  // Grid: old tiles show up late (the baseline must wait for them). `redo` = the hotbar's "Reutilizar comando" (generated
+  // tiles only); `menu` = its "Mais opções" (the download-size menu).
+  function tile(id, title, src, { redo = true, menu = true, file = null } = {}) {
     const el = document.createElement('flow-image-tile');
     el.innerHTML = `<img alt="Bloco mostrando a imagem de um usuário" class="image" data-media-id="${id}" src="${src}">` +
-      (has('nomenu') ? '' : `<span class="hotbar"><button type="button" aria-label="Mais opções" aria-haspopup="menu">${icon('more_vert')}</button></span>`) +
+      (has('nomenu') ? '' : `<span class="hotbar"><button type="button" aria-label="Favorito">${icon('favorite')}</button>` +
+        (redo ? `<button type="button" class="reuse-button" aria-label="Reutilizar comando">${icon('redo')}</button>` : '') +
+        (menu ? `<button type="button" aria-label="Mais opções" aria-haspopup="menu">${icon('more_vert')}</button>` : '') + '</span>') +
       `<button type="button" class="footer-left" aria-label="${title}">${icon('image')}<span class="footer-title">${title}</span></button>`;
     el.querySelector('[aria-label="Mais opções"]')?.addEventListener('click', (event) => {
       const r = event.currentTarget.getBoundingClientRect();
@@ -462,12 +472,15 @@
       openMenu('tilemenu');
       $('tilemenu').dataset.id = id;
       $('tilemenu').dataset.title = title;
+      $('tilemenu').dataset.file = file || '';
     });
     return el;
   }
   const oldTiles = () => {
     for (let n = 1; n <= (has('scrolled') ? 40 : 2); n += 1) $('grid').append(tile(`old-${n}`, `Imagem antiga ${n}`, `/flow-img/old-${n}.png`));
     if (has('scrolled')) scrollGrid(99999);
+    // `old_upload=1` (REAL layout, dom.html of 2026-12-16): an upload of an earlier call at the head of the grid.
+    if (q.get('old_upload') === '1') $('grid').prepend(tile('old-upload-89abcdef', 'ref-1-89abcdef.png', '/flow-img/old-upload.png', { redo: false }));
   };
   if (has('latetiles')) setTimeout(oldTiles, 500); else oldTiles();
 
@@ -477,11 +490,11 @@
     $('sizes').innerHTML = ['1K Tamanho original (1K)', '2K Aprimorada', '4K Aprimorada'].map((t) => `<button role="menuitem">${t}</button>`).join('');
     for (const b of $('sizes').children) b.addEventListener('click', () => {
       const size = b.textContent.slice(0, 2);
-      const { id, title } = $('tilemenu').dataset;
+      const { id, title, file } = $('tilemenu').dataset;
       closeMenus();
       setTimeout(() => {
         const a = document.createElement('a');
-        a.href = `/flow-dl/${id}-${size}.png`;
+        a.href = file || `/flow-dl/${id}-${size}.png`;
         a.download = `${title.replace(/\s+/g, '_')}_${id.slice(0, 8)}.png`;
         document.body.append(a); a.click(); a.remove();
         toast('O download da imagem foi concluído.');
@@ -510,6 +523,7 @@
   }
 
   // References: picker, native chooser, one-time rights dialog, "Enviando" then ready.
+  const uploaded = [];
   $('add').addEventListener('click', () => { $('picker').hidden = false; $('detail').hidden = true; if (q.get('tour_on') === 'add') showTour(); });
   $('upload').addEventListener('click', () => {
     const input = document.createElement('input');
@@ -518,6 +532,7 @@
     input.addEventListener('change', () => {
       input.remove();
       const files = [...input.files].map((f) => f.name);
+      uploaded.push(...input.files);
       const start = () => {
         for (const name of files) {
           const item = document.createElement('button');
@@ -526,7 +541,7 @@
           $('assets').prepend(item);
           setTimeout(() => {
             item.textContent = name;
-            $('grid').prepend(tile(uuid(), name, `/flow-img/${name}`));
+            $('grid').prepend(tile(uuid(), name, `/flow-img/${name}`, { redo: false }));
           }, 1200);
           let opened = false;
           item.addEventListener('click', () => {
@@ -583,6 +598,8 @@
     fetch('/__sent?d=' + encodeURIComponent(JSON.stringify({ prompt, command, model: state.model, ratio: state.ratio, res: state.res, think: state.think, qty: state.qty, mode: state.mode, agent: $('agent')?.getAttribute('aria-pressed') ?? null, chips: $('chips').children.length })), { keepalive: true }).catch(() => {});
     // INVENTED: the chip goes with the send (and the trigger with it).
     $('composer').textContent = ''; $('chips').innerHTML = ''; direct?.remove(); directChip = null; render();
+    // `stale_upload=1`: the window moves with the send and the old upload enters the DOM below the baseline tiles.
+    if (q.get('stale_upload') === '1') $('grid').append(tile('stale-upload-0123abcd', 'ref-1-0123abcd.png', '/flow-img/stale-upload.png', { redo: false, menu: false }));
     if (agentMode && !converse(prompt, command)) return;
     if (has('snackfail')) {
       const bar = document.createElement('mat-snack-bar-container');
@@ -590,9 +607,11 @@
       document.body.append(bar);
       return;
     }
-    // Fake images follow the settings the send used (`deliver=wrong`: one 21:9 image, as the first real `/image` call).
+    // Fake images follow the settings the send used (`deliver=wrong`: one 21:9 image, as the first real `/image` call;
+    // `deliver=echo`: one tile showing this call's last uploaded reference).
     const wrong = q.get('deliver') === 'wrong';
-    const count = wrong ? 1 : Number(state.qty.slice(1));
+    const echo = q.get('deliver') === 'echo' && uploaded.length > 0;
+    const count = wrong || echo ? 1 : Number(state.qty.slice(1));
     const ratio = (wrong ? '21:9' : state.ratio).replace(':', 'x');
     const queue = has('queued') ? (Number(q.get('queue')) || 6000) : 0;
     const runFor = queue ? 2000 : delay;
@@ -606,7 +625,8 @@
         clearInterval(timer);
         if (has('fail') || (has('partial') && n === 1)) { status(pending, 'Falha na geração. Tente outro comando.', false, true); return; }
         const id = `${uuid()}-r${ratio}`;
-        pending.replaceWith(tile(id, `Gerada ${n + 1}`, `/flow-img/${id}.png`));
+        const file = echo ? URL.createObjectURL(uploaded.at(-1)) : null;
+        pending.replaceWith(tile(id, `Gerada ${n + 1}`, file || `/flow-img/${id}.png`, { file }));
         if (has('scrolled')) scrollGrid(400);
       }, runFor + queue + n * 200);
     }

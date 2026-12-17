@@ -281,6 +281,21 @@ Depois de aplicar, o fluxo relê o painel inteiro (modelo, proporção, cada gru
   - O `alt` é igual para upload e geração: "Bloco mostrando a imagem de um usuário".
   - Rodapé `button.footer-left[aria-label=<título>]` > `span.footer-title`. Num upload o título é o nome do arquivo.
   - `src`: `https://flow.google.com/asb/<token>=s512-rw` (miniatura WebP de 512 px).
+  - **Upload × geração** (`dom.html` real de 2026-12-16, grade ociosa, 12 blocos renderizados):
+    - os dois têm a hotbar `flow-image-hotbar` (favorito, download, `more_vert`, "Animar" `motion_blur`);
+    - só o gerado tem `button.reuse-button[aria-label="Reutilizar comando"]`, ícone `redo`;
+    - o upload do bridge tem o título do arquivo preparado, `ref-<n>-<8 hex>.<ext>`, de qualquer chamada;
+    - o gerado tem o título que o Flow escolhe (ex.: "Four giant eagle designs lineup").
+  - **Leitura** (`src/flow/grid/mod.rs`, `GridState`): para cada bloco pronto, `index` dá a posição entre todos os
+    `flow-image-tile` na ordem do DOM e `redo` diz se a hotbar tem o redo. Há duas estratégias: css `.reuse-button`,
+    ou `aria-label` Reutilizar comando/Reuse prompt ou ícone `redo`. Sem hotbar, `redo` é `null`. `top` diz que
+    nenhuma grade está rolada.
+  - **Bloco novo** (`src/flow/grid/fresh.rs`, etapa 2d): conta só se cumpre as três regras.
+    - Está fora da linha de base.
+    - Não é upload: o título não é nome preparado e a hotbar, quando existe, tem `redo`.
+    - Está antes do primeiro bloco da linha de base ainda renderizado. Sem nenhum renderizado, a grade precisa estar
+      no topo e o bloco entre os primeiros `count` + pendentes.
+    - A janela virtual pode trazer um bloco antigo para o DOM depois do envio (falha real de 2026-12-17T06:54Z).
 - **Estados do bloco** (sem `img[data-media-id]`, salvo o pronto). O status sai do bloco **sem o prompt**
   (`.footer .subtitle`): palavras do comando nunca viram progresso nem falha.
   - **Pendente `N%`:** `flow-image-tile` > `flow-pending-tile` com `N%` na área de status (cabeçalho). A marcação exata do

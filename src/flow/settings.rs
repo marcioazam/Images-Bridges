@@ -265,6 +265,8 @@ impl BrowserSession {
         probe: SlashProbe,
         state_dir: Option<&Path>,
     ) -> Result<Value, FlowError> {
+        // First, before any popover covers the grid: read only, no scroll, no click.
+        let grid = self.grid_report().await;
         let mut elements = Map::new();
         let mut note = async |target: Target| -> Result<bool, FlowError> {
             let find = target.find();
@@ -311,7 +313,7 @@ impl BrowserSession {
                 options = mapped;
             }
         }
-        Ok(json!({"elements": elements, "options": options, "agent": agent}))
+        Ok(json!({"elements": elements, "options": options, "agent": agent, "grid": grid}))
     }
 }
 

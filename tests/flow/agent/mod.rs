@@ -14,6 +14,7 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 mod command;
 mod direct;
+mod grid;
 
 const PROMPT: &str = "um farol na neblina,   ao amanhecer: \"luz âmbar\"";
 

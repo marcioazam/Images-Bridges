@@ -109,6 +109,21 @@ textos de erro com prefixo estável), os subcomandos e as variáveis `AZAM_IMAGE
   por chamada), e nunca clica neles ("Começar" ativaria o Flow redesenhado). Estratégia em
   `strategies.modal_dismiss`; os artefatos de erro ganham `overlays.html` com os diálogos fora do `<main>`; erros sem
   mudança ([registro](docs/2026-12-16-nanobanana-modal-do-flow.md)).
+- NanoBanana (etapa 2d, [registro](docs/2026-12-17-nanobanana-flow-agente-imagem.md)): uma chamada real devolveu
+  `ok` com um upload antigo em vez da imagem gerada. A grade virtual mudou de janela depois do envio e o upload entrou
+  no DOM abaixo dos blocos da linha de base. Um bloco novo agora só conta como geração quando cumpre três regras:
+  - está fora da linha de base;
+  - não é upload: nem nome de referência do bridge de qualquer chamada (`ref-<n>-<8 hex>.<ext>`), nem hotbar sem
+    "Reutilizar comando";
+  - está no topo da grade, antes do primeiro bloco da linha de base ainda renderizado.
+
+  Vale nos dois compositores. Rede de segurança: uma imagem baixada idêntica, byte a byte, a uma referência da
+  chamada falha `internal` ("o Flow devolveu a própria referência como imagem gerada; nada foi baixado como
+  resultado"). O código da grade saiu de `src/flow/generate.rs` para `src/flow/grid/`.
+
+  `nanobanana_status` com `check_ui` ganhou o campo `grid`, a grade lida sem rolar nem clicar: `top`, `pending` e,
+  por bloco pronto, `index`, `staged_upload` e `redo`. Nunca traz id, título ou URL, e uma falha vira `{error}` sem
+  derrubar o resto. Mede no DOM real, antes de gastar uma geração, o `redo` dos blocos do `/image` e o script novo.
 
 ### Security
 

@@ -35,6 +35,10 @@ grava `window.__clicked` e `forbidden` no `/__input`; escolha grava `choice`. `a
 confirmação em vez de gerar; `agent_cmds=noimage` tira o `/image` do popup. Cada envio aceito manda as configurações vistas pela página em
 `/__sent?d=<json>` (`SENT_PAYLOADS`), e os testes conferem modelo, proporção, grupos, modo, agente e chips no que
 foi enviado. Imagens falsas: `/flow-img/*` (512 px) e `/flow-dl/<id>-<1K|2K|4K>.png` (download).
+Etapa 2d: o bloco gerado tem "Reutilizar comando" (`redo`) na hotbar e o upload não, como no real. `stale_upload=1`
+(derivado da falha real de 2026-12-17T06:54Z) põe um upload antigo `ref-1-0123abcd.png`, sem `redo` e sem menu, no
+DOM abaixo da linha de base logo depois do envio. `deliver=echo` (inventado) entrega como único bloco novo a própria
+referência enviada.
 
 Em todos os modos, o fixture reproduz as armadilhas de clique medidas no Flow real
 ([mapa](flow-element-map.md), regra "Clique só no que recebe o ponteiro"):
