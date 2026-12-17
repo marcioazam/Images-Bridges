@@ -11,7 +11,7 @@ use std::time::Duration;
 use tokio::time::{sleep, Instant};
 use tracing::warn;
 
-mod agent;
+pub(super) mod agent;
 mod cover;
 mod modal;
 

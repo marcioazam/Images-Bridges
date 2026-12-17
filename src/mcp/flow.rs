@@ -128,6 +128,10 @@ pub struct NanoBananaOutput {
     pub titles: Vec<Option<String>>,
     pub duration_ms: u64,
     pub images: Vec<ImageOutput>,
+    /// Agent composer only (Flow redesign): `mode`, `confirm` ("Sempre"/"Nunca", read, never changed),
+    /// `command` ("/image"), `transcript` (path of agent_transcript.txt or null) and `messages` (last ≤10,
+    /// `{role: "user"|"agent"|null, text}`); null on the legacy composer.
+    pub agent: Option<Value>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -150,11 +154,13 @@ pub struct NanoBananaStatus {
     /// AZAM_IMAGES_FLOW_URL is set.
     pub configured: bool,
     pub project_url: Option<String>,
-    /// Models, ratios, groups and credits read from the UI; null unless `check_ui` ran and the
-    /// settings trigger is on the page.
+    /// Models, ratios, groups and credits read from the UI (in the agent composer, from "Padrões
+    /// de imagem", plus counts, resolutions and reasoning_levels); null unless `check_ui` ran and
+    /// they could be read.
     pub options: Option<Value>,
     /// The agent composer (Flow redesign, 2026-12-16), read only: mode label, the agent settings
-    /// dialog (title, headings, controls, menus, closed), the `/` commands with `probe_commands`
+    /// dialog (title, headings, controls, menus, closed), `image_defaults` (its "Padrões de imagem"
+    /// sub-panel: title, caption, controls, groups, left), the `/` commands with `probe_commands`
     /// and `artifacts_dir`; null unless `check_ui` ran and the agent composer is on the page.
     pub agent: Option<Value>,
     /// The browser kept open between calls (ADR 0012), read without the profile lock.
@@ -182,8 +188,17 @@ fn success_result(
             .clone()
             .unwrap_or_else(|| options.model.label().to_owned()),
         aspect_ratio: options.aspect_ratio.to_owned(),
-        resolution: options.resolution.map(str::to_owned),
-        reasoning: options.reasoning.map(|effort| effort.id().to_owned()),
+        // Agent mode: what "Padrões de imagem" set (null = it has no such control).
+        resolution: generated
+            .agent
+            .as_ref()
+            .map_or(options.resolution, |agent| agent.resolution)
+            .map(str::to_owned),
+        reasoning: generated
+            .agent
+            .as_ref()
+            .map_or(options.reasoning, |agent| agent.reasoning)
+            .map(|effort| effort.id().to_owned()),
         count: options.count,
         download: options.download.id().to_owned(),
         credits: generated.settings.credits.clone(),
@@ -191,6 +206,7 @@ fn success_result(
         titles: generated.titles.clone(),
         duration_ms,
         images: generated.images.iter().map(ImageOutput::of).collect(),
+        agent: generated.agent.as_ref().map(|agent| agent.output.clone()),
     };
     image_result(summary_text(generated), &generated.images, output)
 }
@@ -275,7 +291,7 @@ impl Bridge {
 #[tool_router(router = flow_router, vis = "pub(super)")]
 impl Bridge {
     #[tool(
-        description = "Gera imagem com o NanoBanana (Gemini Image) pelo Google Flow num Chrome dedicado logado: escolhe modelo, proporção, resolução, raciocínio e quantidade, envia referências, baixa o original ou o upscale 2k/4k e devolve path + imagem (structuredContent: call_id, project_url, model, aspect_ratio, resolution, reasoning, count, download, credits, media_ids, titles, duration_ms, images). ~20–60 s; uma chamada por pedido (count gera até 4 variações), sem loops.",
+        description = "Gera imagem com o NanoBanana (Gemini Image) pelo Google Flow num Chrome dedicado logado: escolhe modelo, proporção, resolução, raciocínio e quantidade, envia referências, baixa o original ou o upscale 2k/4k e devolve path + imagem (structuredContent: call_id, project_url, model, aspect_ratio, resolution, reasoning, count, download, credits, media_ids, titles, duration_ms, images, agent). No compositor do agente do Flow usa o comando direto /image com o prompt literal, ajusta \"Padrões de imagem\" e nunca confirma pelo agente (agent: mode, confirm, command, transcript, messages). ~20–60 s; uma chamada por pedido (count gera até 4 variações), sem loops.",
         output_schema = schema_for_output::<NanoBananaOutput>()
     )]
     async fn generate_image_nanobanana(
@@ -318,7 +334,7 @@ impl Bridge {
     }
 
     #[tool(
-        description = "Estado do NanoBanana, só leitura: projeto configurado, Xvfb, perfil do Flow, lock, login conhecido, última chamada e contagem de 24 h. check_ui: true abre o projeto no Xvfb e devolve a estratégia de cada elemento e as opções ao vivo (modelos, proporções, resolução, raciocínio, quantidade, créditos) e, no compositor do agente do Flow, o diálogo de configurações do agente (agent), sem escolher nada, sem digitar e sem gerar. probe_commands: true (só com check_ui) digita apenas um `/` para ler os comandos sugeridos e o apaga. Use antes de diagnosticar falhas.",
+        description = "Estado do NanoBanana, só leitura: projeto configurado, Xvfb, perfil do Flow, lock, login conhecido, última chamada e contagem de 24 h. check_ui: true abre o projeto no Xvfb e devolve a estratégia de cada elemento e as opções ao vivo (modelos, proporções, resolução, raciocínio, quantidade, créditos) e, no compositor do agente do Flow, o diálogo de configurações do agente e o sub-painel \"Padrões de imagem\" (agent, agent.image_defaults; options sai dele), sem escolher nada, sem digitar e sem gerar. probe_commands: true (só com check_ui) digita apenas um `/` para ler os comandos sugeridos e o apaga. Use antes de diagnosticar falhas.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<NanoBananaStatus>()
     )]
@@ -421,7 +437,27 @@ mod tests {
                 "groups": [], "credits": "A geração vai usar 0 créditos"
             }))
             .unwrap(),
+            agent: None,
         }
+    }
+
+    #[test]
+    fn agent_mode_reports_what_the_image_defaults_set() {
+        let options = validate_options(&RawFlowOptions::default(), &[]).unwrap();
+        let mut generated = generated();
+        generated.agent = Some(crate::flow::AgentReport {
+            resolution: None,
+            reasoning: None,
+            transcript: None,
+            output: serde_json::json!({"mode": "Padrão", "confirm": "Sempre", "command": "/image", "transcript": null, "messages": []}),
+        });
+        let structured = success_result(&generated, &options, "c1", 1)
+            .structured_content
+            .unwrap();
+        assert!(structured["resolution"].is_null(), "{structured}");
+        assert!(structured["reasoning"].is_null());
+        assert_eq!(structured["agent"]["command"], "/image");
+        assert_matches_schema(&structured, &output_schema_of::<NanoBananaOutput>(), "$");
     }
 
     #[test]
@@ -436,6 +472,7 @@ mod tests {
         assert_eq!(structured["media_ids"][1], "m2");
         assert!(structured["titles"][1].is_null());
         assert_eq!(structured["images"][0]["copy_path"], "/tmp/dest/robo.jpg");
+        assert!(structured["agent"].is_null());
         assert_matches_schema(&structured, &output_schema_of::<NanoBananaOutput>(), "$");
         let text = result.content[0].as_text().unwrap().text.clone();
         assert!(

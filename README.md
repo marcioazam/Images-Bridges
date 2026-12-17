@@ -106,17 +106,29 @@ Só leitura: versão, Xvfb ativo, perfil, lock, login conhecido, última chamada
 Opção que o modelo não tem é erro `validation` antes de abrir o Chrome. Sucesso: texto por imagem e
 `projeto: <url>`, blocos `image` e `structuredContent`
 `{call_id, project_url, model, aspect_ratio, resolution, reasoning, count, download, credits, media_ids, titles,
-duration_ms, images}`. Erros com os mesmos `error_kind` do GPT (`login necessário: rode \`azam-images-bridge login
+duration_ms, images, agent}`. Erros com os mesmos `error_kind` do GPT (`login necessário: rode \`azam-images-bridge login
 --nanobanana\``, `o Flow não gerou a imagem: …`, `o Flow não aceitou o comando: …`). Mapa da UI:
 [docs/flow-element-map.md](docs/flow-element-map.md).
+
+No compositor do agente do Flow (redesenho de 2026-12-16; botão `agent_settings` na tela e gatilho antigo escondido)
+a geração usa o comando direto `/image` ([registro](docs/2026-12-17-nanobanana-flow-agente-imagem.md)): ajusta modelo,
+proporção e quantidade em "Padrões de imagem" e confere a legenda, escolhe `/image` por clique, digita o prompt literal
+e envia. "Confirmar antes de gerar" e "Mode" só são lidos. Resolução e raciocínio só são ajustados quando o painel tem
+o controle; pedidos explícitos que o painel não tem falham antes do envio (``elemento `resolution` não encontrado no
+Flow (Padrões de imagem não tem …)``) e o padrão é pulado (`null` no resultado). Se o agente pedir confirmação, o
+bridge não confirma: `no_image` com o prefixo `o agente do Flow pediu confirmação antes de gerar; o bridge não
+confirma`. `agent` traz `mode`, `confirm`, `command` (`/image`), `transcript` (`agent_transcript.txt` na pasta de
+artefatos da chamada, 0600) e `messages` (as últimas ≤ 10); no compositor antigo é `null`.
 
 ### `nanobanana_status`
 
 Só leitura: os campos do `bridge_status` para o perfil do Flow, mais `configured`, `project_url`, `options` e
 `agent`. Com `check_ui: true` abre o projeto e devolve a estratégia de cada elemento e as opções da UI ao vivo
 (modelos, proporções, grupos, créditos), sem selecionar nem enviar. No compositor do agente do Flow (redesenho de
-2026-12-16) o painel antigo some (`options: null`) e `agent` traz o modo, o diálogo de configurações do agente lido sem
-escolher nada (controles, menus) e a pasta de artefatos. `probe_commands: true` (só com `check_ui`) digita apenas um
+2026-12-16) o painel antigo some e `agent` traz o modo, o diálogo de configurações do agente lido sem escolher nada
+(controles, menus), o sub-painel "Padrões de imagem" em `agent.image_defaults` (aberto pela linha, lido com os menus e
+fechado com Escape) e a pasta de artefatos; `options` sai desse sub-painel (com `counts`, `resolutions`,
+`reasoning_levels`) ou `null` quando não dá para mapear. `probe_commands: true` (só com `check_ui`) digita apenas um
 `/` no editor, lê os comandos sugeridos em `agent.commands` e apaga o `/`, sem Enter nem envio
 ([registro](docs/2026-12-16-nanobanana-flow-redesenhado.md)).
 

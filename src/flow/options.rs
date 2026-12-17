@@ -158,6 +158,10 @@ pub struct FlowOptions {
     pub resolution: Option<&'static str>,
     pub reasoning: Option<Reasoning>,
     pub count: u8,
+    /// The caller passed `resolution`/`reasoning` (not the model's default): the agent's image defaults fail
+    /// when they lack it, and skip a default.
+    pub resolution_explicit: bool,
+    pub reasoning_explicit: bool,
     pub download: Download,
     pub references: Vec<PathBuf>,
     pub output_dir: Option<PathBuf>,
@@ -239,6 +243,8 @@ pub fn validate(raw: &RawFlowOptions, roots: &[PathBuf]) -> Result<FlowOptions, 
         resolution: resolution.or(model.has_resolution().then_some("2k")),
         reasoning: reasoning.or(model.has_reasoning().then_some(Reasoning::High)),
         count: count as u8,
+        resolution_explicit: resolution.is_some(),
+        reasoning_explicit: reasoning.is_some(),
         download,
         references: files.references,
         output_dir: files.output_dir,
@@ -272,6 +278,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!((lite.resolution, lite.reasoning), (None, None));
+        assert!(!options.resolution_explicit && !options.reasoning_explicit);
         let nb21 = validate(
             &RawFlowOptions {
                 model: Some("nano-banana-2.1".into()),
@@ -285,6 +292,7 @@ mod tests {
             (nb21.resolution, nb21.reasoning),
             (None, Some(Reasoning::Medium))
         );
+        assert!(nb21.reasoning_explicit && !nb21.resolution_explicit);
     }
 
     #[test]

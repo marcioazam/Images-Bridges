@@ -25,8 +25,11 @@ fundo da tela inteira que toma o ponteiro e um cartão `role=dialog aria-modal=t
 "Ver todos os registros de alterações" e "Começar" (gravam `changelog` e `optin` no `/__input`); Escape fecha, menos
 com `modal_esc=0`. Toda tecla Escape também vai ao `/__input` (`kind: key`). O compositor do agente (2026-12-16) vem com `agent=1`:
 gatilho antigo oculto, sem o switch do agente, editor com o rótulo novo e `button.agent-settings-button`; o diálogo
-dele (rádios, switch, um abridor com menu de 2 itens) e o popup do `/` (listbox de 3 comandos) são **inventados**, e
-todo clique num item deles grava `agent_item` no `/__input`. Cada envio aceito manda as configurações vistas pela página em
+dele (três seções) e o popup do `/` (`/image`, `/video`, `/animate`) copiam a estrutura real lida em 2026-12-17. São
+**inventados**: o sub-painel "Padrões de imagem" (menus "Modelo" e "Proporção", rádios "Saídas", sem resolução), o
+chip `/image`, a conversa e a resposta do agente. Clique proibido (toggles de confirmação, Mode, "Gerar" da conversa)
+grava `window.__clicked` e `forbidden` no `/__input`; escolha grava `choice`. `agent_confirm=1` faz o agente pedir
+confirmação em vez de gerar; `agent_cmds=noimage` tira o `/image` do popup. Cada envio aceito manda as configurações vistas pela página em
 `/__sent?d=<json>` (`SENT_PAYLOADS`), e os testes conferem modelo, proporção, grupos, modo, agente e chips no que
 foi enviado. Imagens falsas: `/flow-img/*` (512 px) e `/flow-dl/<id>-<1K|2K|4K>.png` (download).
 
